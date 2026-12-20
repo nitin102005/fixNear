@@ -28,6 +28,7 @@ Auth uses Supabase with server-side sessions (`proxy.ts` refreshes cookies; page
 2. Run these files in order in the Supabase SQL editor:
    - `supabase/migrations/20251219120000_profiles_and_rls.sql`
    - `supabase/migrations/20251220120000_reports_and_civic_actions.sql` (reports, images, upvotes, "seen it" confirmations, comments, activity events, RPCs, RLS, and the `report-images` storage bucket)
+   - `supabase/migrations/20261220130000_report_notifications.sql` (upvote activity events and per-user notification read receipts)
 
    Re-run them after pulling changes to pick up trigger/policy updates.
 3. Add these Redirect URLs in Supabase Authentication → URL configuration (and the production equivalents):

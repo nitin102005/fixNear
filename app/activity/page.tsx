@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import { Activity, CheckCircle2, MessageCircle, ShieldCheck, Wrench, XCircle } from "lucide-react";
+import { Activity, CheckCircle2, MessageCircle, ShieldCheck, ThumbsUp, Wrench, XCircle } from "lucide-react";
 import { SubpageShell } from "@/components/app/subpage-shell";
 import { requireAccount } from "@/lib/auth/session";
 import { listRecentEvents } from "@/lib/data/reports";
@@ -11,6 +11,7 @@ const EVENT_META: Record<
   { title: string; icon: typeof ShieldCheck; tone: string }
 > = {
   created: { title: "New report", icon: Activity, tone: "bg-slate-100 text-slate-600" },
+  upvoted: { title: "Upvoted a report", icon: ThumbsUp, tone: "bg-emerald-50 text-[#059669]" },
   confirmed: { title: "Marked as seen", icon: ShieldCheck, tone: "bg-emerald-50 text-[#059669]" },
   commented: { title: "New comment", icon: MessageCircle, tone: "bg-slate-100 text-slate-600" },
   verified: { title: "Community verified", icon: ShieldCheck, tone: "bg-emerald-50 text-[#059669]" },

@@ -1,5 +1,6 @@
 "use client";
 
+import { Fragment } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -13,6 +14,10 @@ import {
   User,
 } from "lucide-react";
 import { signOut } from "@/app/actions/auth";
+import {
+  MobileNotificationsButton,
+  SidebarNotificationsButton,
+} from "@/components/notifications/notifications-ui";
 
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Home", icon: Home },
@@ -39,9 +44,8 @@ export function AppSidebar({ role }: { role: string }) {
         {NAV_ITEMS.map((item) => {
           const active = isActive(pathname, item.href);
           const Icon = item.icon;
-          return (
+          const link = (
             <Link
-              key={item.href}
               href={item.href}
               aria-current={active ? "page" : undefined}
               className={`flex items-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${
@@ -56,6 +60,17 @@ export function AppSidebar({ role }: { role: string }) {
               {item.label}
             </Link>
           );
+
+          if (item.href === "/dashboard/profile") {
+            return (
+              <Fragment key="sidebar-notifications-group">
+                <SidebarNotificationsButton />
+                {link}
+              </Fragment>
+            );
+          }
+
+          return <Fragment key={item.href}>{link}</Fragment>;
         })}
         {role === "admin" ? (
           <Link
@@ -117,9 +132,8 @@ export function MobileBottomNav() {
           );
         }
 
-        return (
+        const link = (
           <Link
-            key={item.href}
             href={item.href}
             aria-current={active ? "page" : undefined}
             className={`flex min-w-0 flex-1 flex-col items-center gap-1 rounded-full px-1 py-1.5 text-[10px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
@@ -130,6 +144,17 @@ export function MobileBottomNav() {
             <span className="truncate">{item.label === "Nearby Map" ? "Map" : item.label}</span>
           </Link>
         );
+
+        if (item.href === "/dashboard/profile") {
+          return (
+            <Fragment key="mobile-notifications-group">
+              <MobileNotificationsButton />
+              {link}
+            </Fragment>
+          );
+        }
+
+        return <Fragment key={item.href}>{link}</Fragment>;
       })}
     </nav>
   );

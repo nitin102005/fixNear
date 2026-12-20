@@ -4,44 +4,35 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { CheckCircle2, ImagePlus, MapPin, Send, X } from "lucide-react";
 import { createReportAction, type ReportFormResult } from "@/app/actions/reports";
+import { LocationPickerMap, type PickedCoordinates } from "@/components/map/location-picker";
 import {
   citiesForState,
   locationFor,
-  LOCATIONS,
+  nearestCity,
   STATES,
 } from "@/lib/data/locations";
+import {
+  formatCoordinates,
+  readStoredLocation,
+  type LocationSource,
+} from "@/lib/data/location-storage";
 import { POST_CATEGORIES, type PostCategory } from "@/lib/data/posts";
 
 const MAX_PHOTOS = 4;
-const STORAGE_KEY = "fixnear.location.v1";
 
 type SelectedPhoto = {
   file: File;
   url: string;
 };
 
-type StoredLocation = {
-  state: string;
-  city: string;
+type ReportCoordinates = {
+  lat: number;
+  lng: number;
+  accuracy?: number;
+  source: LocationSource;
 };
 
-function readStoredLocation(): StoredLocation | null {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredLocation>;
-    if (
-      typeof parsed.state === "string" &&
-      typeof parsed.city === "string" &&
-      LOCATIONS.some((item) => item.state === parsed.state && item.city === parsed.city)
-    ) {
-      return { state: parsed.state, city: parsed.city };
-    }
-  } catch {
-    // Ignore storage errors.
-  }
-  return null;
-}
+const DEFAULT_CITY = locationFor("Karnataka", "Bengaluru");
 
 function NameFieldError({ message }: { message?: string }) {
   if (!message) return null;
@@ -57,8 +48,13 @@ export function ReportForm() {
   const [submitted, setSubmitted] = useState<ReportFormResult | null>(null);
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState<PostCategory>("Roads");
-  const [stateName, setStateName] = useState("Karnataka");
-  const [cityName, setCityName] = useState("Bengaluru");
+  const [stateName, setStateName] = useState(DEFAULT_CITY.state);
+  const [cityName, setCityName] = useState(DEFAULT_CITY.city);
+  const [coordinates, setCoordinates] = useState<ReportCoordinates>({
+    lat: DEFAULT_CITY.lat,
+    lng: DEFAULT_CITY.lng,
+    source: "manual",
+  });
   const [formKey, setFormKey] = useState(0);
   const formRef = useRef<HTMLFormElement>(null);
 
@@ -68,12 +64,40 @@ export function ReportForm() {
       /* eslint-disable react-hooks/set-state-in-effect */
       setStateName(stored.state);
       setCityName(stored.city);
+      setCoordinates({
+        lat: stored.lat,
+        lng: stored.lng,
+        accuracy: stored.accuracy,
+        source: stored.source,
+      });
       /* eslint-enable react-hooks/set-state-in-effect */
     }
   }, []);
 
   const cityOptions = citiesForState(stateName);
-  const location = locationFor(stateName, cityName);
+
+  function selectCity(nextState: string, nextCity: string) {
+    const next = locationFor(nextState, nextCity);
+    setStateName(next.state);
+    setCityName(next.city);
+    setCoordinates({ lat: next.lat, lng: next.lng, source: "manual" });
+  }
+
+  function handlePick(next: PickedCoordinates) {
+    const isGps = typeof next.accuracy === "number" && Number.isFinite(next.accuracy);
+    setCoordinates({
+      lat: next.lat,
+      lng: next.lng,
+      accuracy: next.accuracy,
+      source: isGps ? "gps" : "map",
+    });
+
+    if (isGps) {
+      const match = nearestCity(next.lat, next.lng);
+      setStateName(match.state);
+      setCityName(match.city);
+    }
+  }
 
   function handlePhotos(files: FileList | null) {
     if (!files?.length) return;
@@ -132,8 +156,8 @@ export function ReportForm() {
     formData.set("city", cityName);
     formData.set("area", String(new FormData(event.currentTarget).get("area") ?? ""));
     formData.set("locationName", String(new FormData(event.currentTarget).get("locationName") ?? ""));
-    formData.set("latitude", String(location.lat));
-    formData.set("longitude", String(location.lng));
+    formData.set("latitude", String(coordinates.lat));
+    formData.set("longitude", String(coordinates.lng));
     photos.forEach((photo) => formData.append("photos", photo.file, photo.file.name));
 
     const result = await createReportAction(formData);
@@ -267,8 +291,7 @@ export function ReportForm() {
             value={stateName}
             onChange={(event) => {
               const nextState = event.target.value;
-              setStateName(nextState);
-              setCityName(citiesForState(nextState)[0] ?? "");
+              selectCity(nextState, citiesForState(nextState)[0] ?? "");
             }}
             className="w-full rounded-xl border border-slate-200 bg-white/85 px-3.5 py-2.5 text-sm text-slate-900 outline-none ring-emerald-500/25 transition focus:border-emerald-500 focus:ring-4"
           >
@@ -283,7 +306,7 @@ export function ReportForm() {
           City
           <select
             value={cityName}
-            onChange={(event) => setCityName(event.target.value)}
+            onChange={(event) => selectCity(stateName, event.target.value)}
             className="w-full rounded-xl border border-slate-200 bg-white/85 px-3.5 py-2.5 text-sm text-slate-900 outline-none ring-emerald-500/25 transition focus:border-emerald-500 focus:ring-4"
           >
             {cityOptions.map((item) => (
@@ -319,6 +342,29 @@ export function ReportForm() {
           />
           <NameFieldError message={fieldErrors.locationName} />
         </label>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-sm font-medium text-slate-700">Pin the exact location</span>
+          <span className="rounded-full bg-slate-100 px-2.5 py-1 font-mono text-[11px] text-slate-600">
+            {formatCoordinates(coordinates.lat, coordinates.lng)}
+          </span>
+        </div>
+        <LocationPickerMap
+          value={{ lat: coordinates.lat, lng: coordinates.lng }}
+          onChange={handlePick}
+        />
+        <p className="text-xs leading-5 text-slate-500">
+          {coordinates.source === "gps"
+            ? `Using your GPS position${
+                coordinates.accuracy ? ` (accurate to about ${coordinates.accuracy} m)` : ""
+              }.`
+            : coordinates.source === "map"
+              ? "Using the pin you placed on the map."
+              : `Pinned at the centre of ${cityName}. Tap the map, drag the pin, or use your location for an exact spot.`}
+        </p>
+        <NameFieldError message={fieldErrors.latitude || fieldErrors.longitude} />
       </div>
 
       <div className="flex flex-col gap-2 text-sm font-medium text-slate-700">
@@ -370,8 +416,9 @@ export function ReportForm() {
       <div className="flex items-start gap-2.5 rounded-2xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-3 text-xs leading-5 text-slate-600">
         <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#059669]" />
         <span>
-          The report will be pinned near {location.city}, {location.state}. You can change the
-          city here or from the dashboard location pill.
+          The report will be pinned at {formatCoordinates(coordinates.lat, coordinates.lng)} in{" "}
+          {cityName}, {stateName}. The exact pin is stored with the report so neighbours and
+          crews can find the spot.
         </span>
       </div>
 

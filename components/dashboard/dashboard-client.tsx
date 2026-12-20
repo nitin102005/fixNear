@@ -2,23 +2,28 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Bell, ChevronDown, MapPin, X } from "lucide-react";
+import { LoaderCircle, ChevronDown, LocateFixed, MapPin, X } from "lucide-react";
 import { AppSidebar, MobileBottomNav } from "@/components/app/app-nav";
 import { Brand } from "@/components/app/brand";
+import { NotificationsProvider } from "@/components/notifications/notifications-provider";
+import { HeaderNotificationsButton } from "@/components/notifications/notifications-ui";
 import { CityPicker } from "@/components/dashboard/city-picker";
 import { LocationGate, type GatePhase } from "@/components/dashboard/location-gate";
 import { PostCard } from "@/components/dashboard/post-card";
-import { citiesForState, locationFor, nearestCity, STATES, type CityLocation } from "@/lib/data/locations";
+import { citiesForState, locationFor, STATES, type CityLocation } from "@/lib/data/locations";
+import {
+  locationFromCity,
+  locationFromGps,
+  readStoredLocation,
+  saveStoredLocation,
+  type StoredLocation,
+} from "@/lib/data/location-storage";
 import {
   distanceKm,
-  type ActivityEvent,
   type CivicPost,
 } from "@/lib/data/posts";
 import type { Account } from "@/lib/auth/session";
 
-const STORAGE_KEY = "fixnear.location.v1";
-
-type StoredLocation = CityLocation & { source: "gps" | "manual" };
 type DashboardPhase = GatePhase | "granted";
 type Filter = "Nearby" | "Roads" | "Garbage" | "Water" | "Streetlights" | "Verified" | "Resolved";
 
@@ -32,25 +37,6 @@ const FILTERS: Filter[] = [
   "Resolved",
 ];
 
-const NOTIFICATION_META: Record<string, { title: string; tone: string }> = {
-  created: { title: "New report nearby", tone: "bg-[#1E293B]" },
-  confirmed: { title: "Marked as seen by a neighbour", tone: "bg-[#059669]" },
-  commented: { title: "New comment on a report", tone: "bg-[#DC2626]" },
-  verified: { title: "Report community verified", tone: "bg-[#059669]" },
-  resolved: { title: "Report marked as fixed", tone: "bg-[#059669]" },
-  rejected: { title: "Report rejected", tone: "bg-[#DC2626]" },
-  status_changed: { title: "Report status updated", tone: "bg-[#1E293B]" },
-};
-
-function notificationTitle(event: ActivityEvent) {
-  return NOTIFICATION_META[event.type]?.title ?? "Report activity";
-}
-
-function notificationDetail(event: ActivityEvent) {
-  const detail = event.detail ? ` — ${event.detail}` : "";
-  return `${event.actorName} on “${event.reportTitle}”${detail}`;
-}
-
 function accountInitials(account: Account) {
   const source = account.fullName || account.email || "FN";
   return source
@@ -61,50 +47,15 @@ function accountInitials(account: Account) {
     .join("");
 }
 
-function readStoredLocation(): StoredLocation | null {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredLocation>;
-    if (
-      typeof parsed.state !== "string" ||
-      typeof parsed.city !== "string" ||
-      typeof parsed.lat !== "number" ||
-      typeof parsed.lng !== "number"
-    ) {
-      return null;
-    }
-    return {
-      state: parsed.state,
-      city: parsed.city,
-      lat: parsed.lat,
-      lng: parsed.lng,
-      source: parsed.source === "gps" ? "gps" : "manual",
-    };
-  } catch {
-    return null;
-  }
-}
-
-function saveStoredLocation(location: StoredLocation) {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(location));
-  } catch {
-    // Private browsing or storage disabled: keep the in-memory location only.
-  }
-}
-
 export function DashboardClient({
   account,
   posts,
-  notifications,
   feedError,
   initialMessage,
   profileWarning,
 }: {
   account: Account;
   posts: CivicPost[];
-  notifications: ActivityEvent[];
   feedError?: string | null;
   initialMessage?: string;
   profileWarning?: string | null;
@@ -113,8 +64,9 @@ export function DashboardClient({
   const [location, setLocation] = useState<StoredLocation | null>(null);
   const [geoError, setGeoError] = useState("");
   const [filter, setFilter] = useState<Filter>("Nearby");
-  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [showCityModal, setShowCityModal] = useState(false);
+  const [locatingPrecise, setLocatingPrecise] = useState(false);
+  const [preciseError, setPreciseError] = useState("");
 
   const requestGps = useCallback(() => {
     if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
@@ -127,8 +79,11 @@ export function DashboardClient({
     setPhase("locating");
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        const match = nearestCity(position.coords.latitude, position.coords.longitude);
-        const stored: StoredLocation = { ...match, source: "gps" };
+        const stored = locationFromGps(
+          position.coords.latitude,
+          position.coords.longitude,
+          position.coords.accuracy,
+        );
         saveStoredLocation(stored);
         setLocation(stored);
         setPhase("granted");
@@ -149,7 +104,40 @@ export function DashboardClient({
         }
         setPhase("denied");
       },
-      { enableHighAccuracy: false, timeout: 10000, maximumAge: 5 * 60 * 1000 },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60 * 1000 },
+    );
+  }, []);
+
+  const locatePrecise = useCallback(() => {
+    if (typeof navigator === "undefined" || !("geolocation" in navigator)) {
+      setPreciseError("Your browser does not support location access.");
+      return;
+    }
+
+    setPreciseError("");
+    setLocatingPrecise(true);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const stored = locationFromGps(
+          position.coords.latitude,
+          position.coords.longitude,
+          position.coords.accuracy,
+        );
+        saveStoredLocation(stored);
+        setLocation(stored);
+        setGeoError("");
+        setLocatingPrecise(false);
+        setShowCityModal(false);
+      },
+      (error) => {
+        setLocatingPrecise(false);
+        setPreciseError(
+          error.code === error.PERMISSION_DENIED
+            ? "Location permission is blocked. Choose a city below or allow location in your browser settings."
+            : "Could not get your exact location. Try again or choose a city below.",
+        );
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 },
     );
   }, []);
 
@@ -206,23 +194,23 @@ export function DashboardClient({
   }, [requestGps]);
 
   useEffect(() => {
-    if (!notificationsOpen && !showCityModal) return;
+    if (!showCityModal) return;
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
-        setNotificationsOpen(false);
         setShowCityModal(false);
       }
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [notificationsOpen, showCityModal]);
+  }, [showCityModal]);
 
   const handleManualLocation = useCallback((next: CityLocation) => {
-    const stored: StoredLocation = { ...next, source: "manual" };
+    const stored = locationFromCity(next);
     saveStoredLocation(stored);
     setLocation(stored);
     setPhase("granted");
     setGeoError("");
+    setPreciseError("");
     setShowCityModal(false);
   }, []);
 
@@ -282,8 +270,9 @@ export function DashboardClient({
   const avatarInitials = accountInitials(account);
 
   return (
-    <div className="relative min-h-dvh">
-      <div aria-hidden className="pointer-events-none fixed -left-32 top-20 h-80 w-80 rounded-full bg-emerald-500/8 blur-3xl" />
+    <NotificationsProvider>
+      <div className="relative min-h-dvh">
+        <div aria-hidden className="pointer-events-none fixed -left-32 top-20 h-80 w-80 rounded-full bg-emerald-500/8 blur-3xl" />
       <div aria-hidden className="pointer-events-none fixed -right-24 top-1/3 h-80 w-80 rounded-full bg-slate-500/8 blur-3xl" />
 
       <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/75 backdrop-blur-md">
@@ -313,77 +302,7 @@ export function DashboardClient({
               <span className="truncate">{location.city}</span>
             </button>
 
-            <div className="relative">
-              <button
-                type="button"
-                aria-label="Notifications"
-                aria-expanded={notificationsOpen}
-                aria-haspopup="dialog"
-                onClick={() => setNotificationsOpen((open) => !open)}
-                className="relative inline-flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/80 text-slate-600 transition-colors hover:bg-white hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
-              >
-                <Bell className="h-4 w-4" />
-                {notifications.length ? (
-                  <span className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-[#DC2626] ring-2 ring-white" />
-                ) : null}
-              </button>
-
-              {notificationsOpen ? (
-                <>
-                  <button
-                    type="button"
-                    aria-label="Close notifications"
-                    onClick={() => setNotificationsOpen(false)}
-                    className="fixed inset-0 z-10 cursor-default"
-                  />
-                  <div
-                    role="dialog"
-                    aria-label="Notifications"
-                    className="absolute right-0 z-20 mt-2 w-72 rounded-2xl border border-slate-200/80 bg-white/95 p-2 shadow-xl shadow-slate-900/10 backdrop-blur-md"
-                  >
-                    <div className="flex items-center justify-between px-2 py-1.5">
-                      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">
-                        Notifications
-                      </p>
-                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#059669]">
-                        {notifications.length} recent
-                      </span>
-                    </div>
-                    <div className="flex max-h-80 flex-col overflow-y-auto">
-                      {notifications.length ? (
-                        notifications.map((item) => (
-                          <Link
-                            key={item.id}
-                            href={`/post/${item.reportId}`}
-                            onClick={() => setNotificationsOpen(false)}
-                            className="flex gap-2.5 rounded-xl px-2 py-2.5 hover:bg-slate-50"
-                          >
-                            <span
-                              className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                                NOTIFICATION_META[item.type]?.tone ?? "bg-slate-400"
-                              }`}
-                            />
-                            <div className="min-w-0">
-                              <p className="text-sm font-medium text-slate-800">
-                                {notificationTitle(item)}
-                              </p>
-                              <p className="mt-0.5 line-clamp-2 text-xs leading-5 text-slate-500">
-                                {notificationDetail(item)}
-                              </p>
-                              <p className="mt-1 text-[10px] text-slate-400">{item.timeAgo}</p>
-                            </div>
-                          </Link>
-                        ))
-                      ) : (
-                        <p className="px-2 py-4 text-center text-xs text-slate-500">
-                          No activity yet. New reports and updates will appear here.
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                </>
-              ) : null}
-            </div>
+            <HeaderNotificationsButton />
 
             <Link
               href="/dashboard/profile"
@@ -547,41 +466,77 @@ export function DashboardClient({
 
       <MobileBottomNav />
 
-      {showCityModal ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/20 px-4 backdrop-blur-sm"
-          onClick={() => setShowCityModal(false)}
-        >
+        {showCityModal ? (
           <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="city-modal-title"
-            onClick={(event) => event.stopPropagation()}
-            className="relative w-full max-w-md rounded-3xl border border-slate-200/80 bg-white/90 p-6 shadow-2xl shadow-slate-900/10 backdrop-blur-md"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/20 px-4 backdrop-blur-sm"
+            onClick={() => setShowCityModal(false)}
           >
-            <button
-              type="button"
-              aria-label="Close location picker"
-              onClick={() => setShowCityModal(false)}
-              className="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="city-modal-title"
+              onClick={(event) => event.stopPropagation()}
+              className="relative w-full max-w-md rounded-3xl border border-slate-200/80 bg-white/90 p-6 shadow-2xl shadow-slate-900/10 backdrop-blur-md"
             >
-              <X className="h-4 w-4" />
-            </button>
-            <h2 id="city-modal-title" className="pr-8 text-lg font-semibold tracking-tight text-slate-900">
-              Change location
-            </h2>
-            <p className="mb-4 mt-1 text-sm leading-6 text-slate-600">
-              Pick your state and city to personalise your nearby feed.
-            </p>
-            <CityPicker
-              initial={location}
-              onConfirm={handleManualLocation}
-              onCancel={() => setShowCityModal(false)}
-              confirmLabel="Update location"
-            />
+              <button
+                type="button"
+                aria-label="Close location picker"
+                onClick={() => setShowCityModal(false)}
+                className="absolute right-4 top-4 inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+              <h2 id="city-modal-title" className="pr-8 text-lg font-semibold tracking-tight text-slate-900">
+                Change location
+              </h2>
+              <p className="mt-1 text-sm leading-6 text-slate-600">
+                Use your exact GPS position for precise distances, or pick a state and city
+                manually.
+              </p>
+
+              <div className="mb-4 mt-4 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={locatePrecise}
+                  disabled={locatingPrecise}
+                  className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full bg-[#059669] px-5 text-sm font-semibold text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-70"
+                >
+                  {locatingPrecise ? (
+                    <>
+                      <LoaderCircle className="h-4 w-4 animate-spin" />
+                      Detecting precise location…
+                    </>
+                  ) : (
+                    <>
+                      <LocateFixed className="h-4 w-4" />
+                      Use my exact location
+                    </>
+                  )}
+                </button>
+                <p className="text-center text-xs leading-5 text-slate-500">
+                  {location.source === "gps"
+                    ? `Currently using GPS${
+                        location.accuracy ? ` · accurate to about ${location.accuracy} m` : ""
+                      } (${location.lat.toFixed(5)}, ${location.lng.toFixed(5)})`
+                    : "Currently using a manually chosen city centre."}
+                </p>
+                {preciseError ? (
+                  <p role="alert" className="text-xs font-medium leading-5 text-[#DC2626]">
+                    {preciseError}
+                  </p>
+                ) : null}
+              </div>
+
+              <CityPicker
+                initial={location}
+                onConfirm={handleManualLocation}
+                onCancel={() => setShowCityModal(false)}
+                confirmLabel="Update location"
+              />
+            </div>
           </div>
-        </div>
-      ) : null}
-    </div>
+        ) : null}
+      </div>
+    </NotificationsProvider>
   );
 }

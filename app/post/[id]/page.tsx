@@ -1,10 +1,11 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Activity, CheckCircle2, MessageCircle, ShieldCheck, Wrench } from "lucide-react";
+import { Activity, CheckCircle2, MessageCircle, Navigation, ShieldCheck, Wrench } from "lucide-react";
 import { SubpageShell } from "@/components/app/subpage-shell";
 import { CommentForm } from "@/components/app/comment-form";
 import { PostCard } from "@/components/dashboard/post-card";
+import { CivicMap } from "@/components/map/civic-map";
 import { requireAccount } from "@/lib/auth/session";
 import { getReportDetail } from "@/lib/data/reports";
 import type { ActivityEvent } from "@/lib/data/posts";
@@ -16,6 +17,7 @@ const TIMELINE_TITLES: Record<string, string> = {
   resolved: "Marked as fixed",
   rejected: "Report rejected",
   status_changed: "Status updated",
+  upvoted: "Upvoted report",
 };
 
 function timelineStyle(type: string) {
@@ -37,6 +39,9 @@ function timelineText(event: ActivityEvent) {
   }
   if (event.type === "commented") {
     return `${event.actorName} commented`;
+  }
+  if (event.type === "upvoted") {
+    return `${event.actorName} upvoted this report`;
   }
   if (event.type === "status_changed") {
     return event.detail || "Status updated";
@@ -70,6 +75,13 @@ async function PostDetailScreen({ params }: { params: Promise<{ id: string }> })
   }
 
   const timeline = events.filter((event) => event.type !== "commented");
+  const hasExactLocation =
+    Number.isFinite(post.location.lat) &&
+    Number.isFinite(post.location.lng) &&
+    !(post.location.lat === 0 && post.location.lng === 0);
+  const mapLat = post.location.lat;
+  const mapLng = post.location.lng;
+  const directionsUrl = `https://www.openstreetmap.org/directions?to=${mapLat}%2C${mapLng}`;
 
   return (
     <SubpageShell
@@ -79,6 +91,53 @@ async function PostDetailScreen({ params }: { params: Promise<{ id: string }> })
     >
       <div className="flex flex-col gap-5">
         <PostCard post={post} expanded />
+
+        {hasExactLocation ? (
+          <section className="rounded-3xl border border-slate-200/80 bg-white/75 p-5 shadow-sm shadow-slate-900/5 backdrop-blur-md">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold tracking-tight text-slate-900">
+                  Exact location
+                </h2>
+                <p className="mt-1 text-sm leading-6 text-slate-600">
+                  {post.location.name}
+                  {post.location.area ? ` · ${post.location.area}` : ""}
+                </p>
+                <p className="mt-0.5 font-mono text-[11px] text-slate-500">
+                  {mapLat.toFixed(5)}, {mapLng.toFixed(5)}
+                </p>
+              </div>
+              <a
+                href={directionsUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-slate-200 bg-white/85 px-3.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+              >
+                <Navigation className="h-3.5 w-3.5 text-[#059669]" />
+                Directions
+              </a>
+            </div>
+            <div className="mt-4">
+              <CivicMap
+                points={[
+                  {
+                    id: post.id,
+                    lat: mapLat,
+                    lng: mapLng,
+                    title: post.title,
+                    subtitle: post.location.name,
+                    status: post.status,
+                    urgent: post.urgent,
+                  },
+                ]}
+                center={[mapLat, mapLng]}
+                zoom={16}
+                className="h-56 sm:h-64"
+                ariaLabel={`Map showing the exact location of ${post.title}`}
+              />
+            </div>
+          </section>
+        ) : null}
 
         <section className="rounded-3xl border border-slate-200/80 bg-white/75 p-5 shadow-sm shadow-slate-900/5 backdrop-blur-md">
           <div className="flex flex-wrap items-center justify-between gap-2">

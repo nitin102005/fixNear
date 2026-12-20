@@ -60,6 +60,7 @@ export type ReportComment = {
 
 export type ActivityType =
   | "created"
+  | "upvoted"
   | "confirmed"
   | "commented"
   | "verified"
