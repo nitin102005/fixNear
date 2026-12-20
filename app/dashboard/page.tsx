@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { DashboardClient } from "@/components/dashboard/dashboard-client";
 import { requireAccount } from "@/lib/auth/session";
+import { listRecentEvents, listReports } from "@/lib/data/reports";
 
 async function DashboardScreen({
   searchParams,
@@ -9,10 +10,17 @@ async function DashboardScreen({
 }) {
   const account = await requireAccount("/dashboard");
   const params = await searchParams;
+  const [{ posts, error: feedError }, { events }] = await Promise.all([
+    listReports(),
+    listRecentEvents(12),
+  ]);
 
   return (
     <DashboardClient
       account={account}
+      posts={posts}
+      notifications={events}
+      feedError={feedError}
       initialMessage={params.message}
       profileWarning={account.profileWarning}
     />

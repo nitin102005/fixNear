@@ -64,6 +64,7 @@ export function OtpVerifyForm({ email }: { email: string }) {
             pattern="[0-9]{6,10}"
             maxLength={10}
             placeholder="123456"
+            autoFocus
             required
           />
           <FieldError messages={state.fieldErrors?.token} />
@@ -76,7 +77,7 @@ export function OtpVerifyForm({ email }: { email: string }) {
           type="button"
           onClick={handleResend}
           disabled={cooldown > 0 || isResending || isVerifying}
-          className="text-left font-medium text-[#059669] underline-offset-4 hover:underline disabled:cursor-not-allowed disabled:text-slate-400 disabled:no-underline"
+          className="text-left font-medium text-[#059669] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 disabled:cursor-not-allowed disabled:text-slate-400 disabled:no-underline"
         >
           {cooldown > 0
             ? `Resend code in ${cooldown}s`
@@ -85,7 +86,7 @@ export function OtpVerifyForm({ email }: { email: string }) {
               : "Resend code"}
         </button>
         <Link
-          className="text-slate-500 underline-offset-4 transition-colors hover:text-slate-900 hover:underline"
+          className="text-slate-500 underline-offset-4 transition-colors hover:text-slate-900 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400/30"
           href="/signup"
         >
           Use another Google account

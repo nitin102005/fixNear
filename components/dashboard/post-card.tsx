@@ -3,6 +3,11 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  markResolvedAction,
+  toggleConfirmAction,
+  toggleUpvoteAction,
+} from "@/app/actions/reports";
+import {
   BadgeCheck,
   CheckCircle2,
   Clock,
@@ -12,30 +17,37 @@ import {
   ThumbsUp,
   Wrench,
 } from "lucide-react";
-import type { CivicPost, PostStatus } from "@/lib/data/posts";
+import { STATUS_LABELS, type CivicPost, type PostStatus } from "@/lib/data/posts";
 
 const STATUS_STYLES: Record<PostStatus, string> = {
   open: "border-slate-200 bg-slate-100 text-slate-700",
   in_progress: "border-slate-700 bg-[#1E293B] text-white",
   verified: "border-emerald-200 bg-emerald-50 text-[#059669]",
   resolved: "border-emerald-600 bg-[#059669] text-white",
-};
-
-const STATUS_LABELS: Record<PostStatus, string> = {
-  open: "Open",
-  in_progress: "In Progress",
-  verified: "Verified",
-  resolved: "Resolved",
+  rejected: "border-red-200 bg-red-50 text-[#DC2626]",
 };
 
 function PostPhotoArea({ post }: { post: CivicPost }) {
   const [slide, setSlide] = useState(0);
   const multiple = post.images.length > 1;
 
+  if (!post.images.length) {
+    return (
+      <div className="flex aspect-[16/10] items-center justify-center rounded-2xl border border-slate-200/70 bg-gradient-to-br from-slate-100 via-white to-emerald-50/60">
+        <span className="rounded-full border border-slate-200 bg-white/80 px-3 py-1 text-xs font-medium text-slate-500">
+          {post.category} · No photo attached
+        </span>
+      </div>
+    );
+  }
+
   return (
     <div className="relative overflow-hidden rounded-2xl border border-slate-200/70 bg-slate-100">
       <div
         className="no-scrollbar flex snap-x snap-mandatory overflow-x-auto"
+        role="group"
+        aria-roledescription="carousel"
+        aria-label={`${post.title} photos`}
         onScroll={(event) => {
           const target = event.currentTarget;
           if (!target.clientWidth) return;
@@ -85,30 +97,102 @@ function PostPhotoArea({ post }: { post: CivicPost }) {
 export function PostCard({ post, expanded = false }: { post: CivicPost; expanded?: boolean }) {
   const router = useRouter();
   const [status, setStatus] = useState<PostStatus>(post.status);
-  const [upvoted, setUpvoted] = useState(false);
-  const [confirmed, setConfirmed] = useState(false);
+  const [upvoted, setUpvoted] = useState(post.viewerUpvoted);
+  const [confirmed, setConfirmed] = useState(post.viewerConfirmed);
   const [upvoteCount, setUpvoteCount] = useState(post.upvotes);
   const [confirmCount, setConfirmCount] = useState(post.confirms);
-  const [fixed, setFixed] = useState(post.status === "resolved");
+  const [pinned, setPinned] = useState(post.verified);
+  const [busy, setBusy] = useState<"upvote" | "confirm" | "resolve" | null>(null);
+  const [actionError, setActionError] = useState("");
 
+  const fixed = status === "resolved";
   const directionsUrl = `https://www.google.com/maps/search/?api=1&query=${post.location.lat},${post.location.lng}`;
 
   function openPost() {
     if (!expanded) router.push(`/post/${post.id}`);
   }
 
+  async function handleUpvote() {
+    if (busy) return;
+    const previous = { active: upvoted, count: upvoteCount };
+    const nextActive = !upvoted;
+    setUpvoted(nextActive);
+    setUpvoteCount(upvoteCount + (nextActive ? 1 : -1));
+    setActionError("");
+    setBusy("upvote");
+
+    const result = await toggleUpvoteAction(post.id);
+    setBusy(null);
+
+    if (!result.ok) {
+      setUpvoted(previous.active);
+      setUpvoteCount(previous.count);
+      setActionError(result.message);
+      return;
+    }
+    if (typeof result.active === "boolean") setUpvoted(result.active);
+    if (typeof result.count === "number") setUpvoteCount(result.count);
+    router.refresh();
+  }
+
+  async function handleConfirm() {
+    if (busy) return;
+    const previous = { active: confirmed, count: confirmCount, verified: pinned, status };
+    const nextActive = !confirmed;
+    setConfirmed(nextActive);
+    setConfirmCount(confirmCount + (nextActive ? 1 : -1));
+    setActionError("");
+    setBusy("confirm");
+
+    const result = await toggleConfirmAction(post.id);
+    setBusy(null);
+
+    if (!result.ok) {
+      setConfirmed(previous.active);
+      setConfirmCount(previous.count);
+      setPinned(previous.verified);
+      setStatus(previous.status);
+      setActionError(result.message);
+      return;
+    }
+    if (typeof result.active === "boolean") setConfirmed(result.active);
+    if (typeof result.count === "number") setConfirmCount(result.count);
+    if (typeof result.verified === "boolean") setPinned(result.verified);
+    if (result.status) setStatus(result.status as PostStatus);
+    router.refresh();
+  }
+
+  async function handleResolve() {
+    if (busy || fixed) return;
+    setActionError("");
+    setBusy("resolve");
+
+    const result = await markResolvedAction(post.id);
+    setBusy(null);
+
+    if (!result.ok) {
+      setActionError(result.message);
+      return;
+    }
+    setStatus("resolved");
+    setPinned(true);
+    router.refresh();
+  }
+
   return (
     <article
       onClick={openPost}
       onKeyDown={(event) => {
-        if (!expanded && (event.key === "Enter" || event.key === " ")) {
+        if (expanded || event.target !== event.currentTarget) return;
+        if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           openPost();
         }
       }}
       role={expanded ? undefined : "link"}
       tabIndex={expanded ? undefined : 0}
-      className={`rounded-3xl border border-slate-200/80 bg-white/75 p-4 shadow-sm shadow-slate-900/5 backdrop-blur-md transition-all sm:p-5 ${
+      aria-label={expanded ? undefined : `${post.title} — open report`}
+      className={`rounded-3xl border border-slate-200/80 bg-white/75 p-4 shadow-sm shadow-slate-900/5 backdrop-blur-md transition-all focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/20 sm:p-5 ${
         expanded ? "" : "cursor-pointer hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md hover:shadow-slate-900/5"
       }`}
     >
@@ -162,7 +246,7 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
       <div className="mt-3.5 flex flex-col gap-2 rounded-2xl border border-slate-200/70 bg-slate-50/75 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 items-center gap-2 text-xs text-slate-600">
           <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white text-[#059669] shadow-sm">
-            {post.verified ? (
+            {pinned ? (
               <ShieldCheck className="h-3.5 w-3.5" />
             ) : (
               <span className="h-2 w-2 rounded-full bg-slate-400" />
@@ -171,7 +255,10 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
           <div className="min-w-0">
             <p className="truncate font-medium text-slate-800">{post.location.name}</p>
             <p className="truncate text-[11px] text-slate-500">
-              {post.location.area} · {post.location.distanceKm.toFixed(1)} km away
+              {post.location.area || post.location.city}
+              {typeof post.location.distanceKm === "number"
+                ? ` · ${post.location.distanceKm.toFixed(1)} km away`
+                : ""}
             </p>
           </div>
         </div>
@@ -181,7 +268,7 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
           target="_blank"
           rel="noreferrer"
           onClick={(event) => event.stopPropagation()}
-          className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full border border-emerald-200 bg-white px-3 text-xs font-semibold text-[#059669] transition-colors hover:bg-emerald-50"
+          className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-full border border-emerald-200 bg-white px-3 text-xs font-semibold text-[#059669] transition-colors hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
         >
           <Navigation className="h-3.5 w-3.5" />
           Get Directions
@@ -193,11 +280,11 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
           type="button"
           onClick={(event) => {
             event.stopPropagation();
-            setUpvoted((value) => !value);
-            setUpvoteCount((count) => count + (upvoted ? -1 : 1));
+            void handleUpvote();
           }}
+          disabled={busy !== null}
           aria-pressed={upvoted}
-          className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+          className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 disabled:opacity-70 ${
             upvoted
               ? "border-emerald-200 bg-emerald-50 text-[#059669]"
               : "border-slate-200 bg-white/80 text-slate-600 hover:bg-white hover:text-slate-900"
@@ -211,29 +298,28 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
           type="button"
           onClick={(event) => {
             event.stopPropagation();
-            setConfirmed((value) => !value);
-            setConfirmCount((count) => count + (confirmed ? -1 : 1));
+            void handleConfirm();
           }}
+          disabled={busy !== null}
           aria-pressed={confirmed}
-          className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+          className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 disabled:opacity-70 ${
             confirmed
               ? "border-emerald-200 bg-emerald-50 text-[#059669]"
               : "border-slate-200 bg-white/80 text-slate-600 hover:bg-white hover:text-slate-900"
           }`}
         >
           <ShieldCheck className="h-3.5 w-3.5" />
-          {confirmed ? "Confirmed" : "Confirm Issue"} {confirmCount}
+          Seen it {confirmCount}
         </button>
 
         <button
           type="button"
           onClick={(event) => {
             event.stopPropagation();
-            setFixed(true);
-            setStatus("resolved");
+            void handleResolve();
           }}
-          disabled={fixed}
-          className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors ${
+          disabled={fixed || busy !== null}
+          className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 disabled:opacity-70 ${
             fixed
               ? "cursor-default border-emerald-200 bg-emerald-50 text-[#059669]"
               : "border-slate-200 bg-white/80 text-slate-600 hover:border-emerald-200 hover:bg-emerald-50 hover:text-[#059669]"
@@ -249,12 +335,18 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
             event.stopPropagation();
             router.push(`/post/${post.id}#comments`);
           }}
-          className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200 bg-white/80 px-3.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-white hover:text-slate-900"
+          className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200 bg-white/80 px-3.5 text-xs font-semibold text-slate-600 transition-colors hover:bg-white hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
         >
           <MessageCircle className="h-3.5 w-3.5" />
           Comment {post.comments}
         </button>
       </div>
+
+      {actionError ? (
+        <p role="alert" className="mt-2 text-xs font-medium text-[#DC2626]">
+          {actionError}
+        </p>
+      ) : null}
     </article>
   );
 }

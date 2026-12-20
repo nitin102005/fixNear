@@ -43,9 +43,9 @@ async function LandingContent() {
   if (user) redirect("/dashboard");
 
   return (
-    <main className="relative flex min-h-screen flex-col overflow-hidden">
-      <div className="pointer-events-none absolute -left-28 top-16 h-72 w-72 rounded-full bg-emerald-500/10 blur-3xl" />
-      <div className="pointer-events-none absolute -right-20 bottom-8 h-80 w-80 rounded-full bg-slate-500/10 blur-3xl" />
+    <main className="relative flex min-h-dvh flex-col overflow-hidden">
+      <div aria-hidden className="pointer-events-none absolute -left-28 top-16 h-72 w-72 rounded-full bg-emerald-500/10 blur-3xl" />
+      <div aria-hidden className="pointer-events-none absolute -right-20 bottom-8 h-80 w-80 rounded-full bg-slate-500/10 blur-3xl" />
 
       <header className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between px-5 py-6 sm:px-8">
         <Brand href="/" />
@@ -75,14 +75,14 @@ async function LandingContent() {
         <div className="mt-8 flex w-full flex-col items-center justify-center gap-3 sm:w-auto sm:flex-row">
           <Link
             href="/signup"
-            className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#1E293B] px-7 text-sm font-semibold text-white shadow-lg shadow-slate-900/15 transition-colors hover:bg-slate-700 sm:w-auto"
+            className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#1E293B] px-7 text-sm font-semibold text-white shadow-lg shadow-slate-900/15 transition-colors hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-slate-900/20 sm:w-auto"
           >
             Create an Account
             <ArrowRight className="h-4 w-4" />
           </Link>
           <Link
             href="/login"
-            className="inline-flex h-12 w-full items-center justify-center rounded-full border border-slate-200 bg-white/75 px-7 text-sm font-semibold text-slate-800 backdrop-blur-md transition-colors hover:bg-white sm:w-auto"
+            className="inline-flex h-12 w-full items-center justify-center rounded-full border border-slate-200 bg-white/75 px-7 text-sm font-semibold text-slate-800 backdrop-blur-md transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/20 sm:w-auto"
           >
             Login
           </Link>

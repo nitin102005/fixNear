@@ -31,8 +31,8 @@ export function LocationGate({
 
   return (
     <main className="fixed inset-0 z-50 flex justify-center overflow-y-auto bg-[#F8FAFC]/85 px-4 py-6 backdrop-blur-md sm:py-10">
-      <div className="pointer-events-none fixed -left-20 top-10 h-64 w-64 rounded-full bg-emerald-500/10 blur-3xl" />
-      <div className="pointer-events-none fixed -right-16 bottom-10 h-72 w-72 rounded-full bg-slate-500/10 blur-3xl" />
+      <div aria-hidden className="pointer-events-none fixed -left-20 top-10 h-64 w-64 rounded-full bg-emerald-500/10 blur-3xl" />
+      <div aria-hidden className="pointer-events-none fixed -right-16 bottom-10 h-72 w-72 rounded-full bg-slate-500/10 blur-3xl" />
 
       <div className="relative z-10 my-auto w-full max-w-lg rounded-3xl border border-slate-200/80 bg-white/85 p-6 shadow-2xl shadow-slate-900/10 backdrop-blur-md sm:p-8">
         <div className="flex justify-center">
@@ -53,7 +53,7 @@ export function LocationGate({
           </div>
         ) : (
           <>
-            <div className="mt-7 flex flex-col items-center text-center">
+            <div className="mt-7 flex flex-col items-center text-center" aria-live="polite">
               <span
                 className={`inline-flex h-14 w-14 items-center justify-center rounded-2xl text-white ${
                   phase === "denied" ? "bg-[#DC2626]" : "bg-[#059669]"
@@ -75,6 +75,11 @@ export function LocationGate({
                   ? "Allow location from your browser settings, try again, or continue with a city you choose manually."
                   : "FixNear uses your location to show nearby civic issues and attach accurate locations when you report a problem."}
               </p>
+              {phase !== "denied" ? (
+                <p className="mt-2 text-xs leading-5 text-slate-500">
+                  Your location is only used on this device to personalise your feed.
+                </p>
+              ) : null}
             </div>
 
             {phase !== "denied" ? (
@@ -104,7 +109,7 @@ export function LocationGate({
                 type="button"
                 onClick={onAllow}
                 disabled={busy}
-                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#1E293B] px-5 text-sm font-semibold text-white transition-colors hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-60"
+                className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-[#1E293B] px-5 text-sm font-semibold text-white transition-colors hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-slate-900/20 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {phase === "locating" ? (
                   <>
@@ -123,7 +128,7 @@ export function LocationGate({
                 <button
                   type="button"
                   onClick={() => setShowManual(true)}
-                  className="inline-flex h-11 w-full items-center justify-center rounded-full border border-slate-200 bg-white/80 px-5 text-sm font-medium text-slate-700 transition-colors hover:bg-white"
+                  className="inline-flex h-11 w-full items-center justify-center rounded-full border border-slate-200 bg-white/80 px-5 text-sm font-medium text-slate-700 transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/20"
                 >
                   Choose city manually
                 </button>

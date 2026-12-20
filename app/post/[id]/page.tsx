@@ -1,43 +1,81 @@
 import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { CheckCircle2, MessageCircle, ShieldCheck } from "lucide-react";
+import { Activity, CheckCircle2, MessageCircle, ShieldCheck, Wrench } from "lucide-react";
 import { SubpageShell } from "@/components/app/subpage-shell";
+import { CommentForm } from "@/components/app/comment-form";
 import { PostCard } from "@/components/dashboard/post-card";
 import { requireAccount } from "@/lib/auth/session";
-import { getPostById } from "@/lib/data/posts";
+import { getReportDetail } from "@/lib/data/reports";
+import type { ActivityEvent } from "@/lib/data/posts";
 
-const SAMPLE_COMMENTS = [
-  {
-    name: "Priya Nair",
-    username: "priya.nair",
-    initials: "PN",
-    tint: "bg-emerald-700",
-    time: "35m ago",
-    body: "Confirmed this morning — the pothole is still there and gets worse after rain.",
-  },
-  {
-    name: "Rohan Iyer",
-    username: "rohan.iyer",
-    initials: "RI",
-    tint: "bg-sky-800",
-    time: "1h ago",
-    body: "Reported to the ward helpline as well. Hoping for a quick patch-up.",
-  },
-];
+const TIMELINE_TITLES: Record<string, string> = {
+  created: "Report submitted",
+  confirmed: "Marked as seen by a neighbour",
+  verified: "Community verified",
+  resolved: "Marked as fixed",
+  rejected: "Report rejected",
+  status_changed: "Status updated",
+};
+
+function timelineStyle(type: string) {
+  if (type === "resolved" || type === "verified") {
+    return { icon: CheckCircle2, className: "bg-emerald-600 text-white" };
+  }
+  if (type === "rejected") {
+    return { icon: Activity, className: "bg-red-600 text-white" };
+  }
+  if (type === "status_changed") {
+    return { icon: Wrench, className: "bg-[#1E293B] text-white" };
+  }
+  return { icon: ShieldCheck, className: "bg-emerald-600 text-white" };
+}
+
+function timelineText(event: ActivityEvent) {
+  if (event.type === "confirmed") {
+    return `${event.actorName} marked this issue as seen`;
+  }
+  if (event.type === "commented") {
+    return `${event.actorName} commented`;
+  }
+  if (event.type === "status_changed") {
+    return event.detail || "Status updated";
+  }
+  return TIMELINE_TITLES[event.type] ?? "Update";
+}
 
 async function PostDetailScreen({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const account = await requireAccount(`/post/${id}`);
-  const post = getPostById(id);
+  const { report: post, comments, events, error } = await getReportDetail(id);
 
-  if (!post) notFound();
+  if (!post) {
+    if (error) {
+      return (
+        <SubpageShell
+          account={account}
+          title="Report details"
+          description="We could not load this report."
+        >
+          <p
+            role="alert"
+            className="rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm leading-6 text-amber-950"
+          >
+            {error}
+          </p>
+        </SubpageShell>
+      );
+    }
+    notFound();
+  }
+
+  const timeline = events.filter((event) => event.type !== "commented");
 
   return (
     <SubpageShell
       account={account}
       title="Report details"
-      description={`Posted by @${post.author.username} · ${post.createdAt}`}
+      description={`Posted by @${post.author.username} · ${post.createdLabel}`}
     >
       <div className="flex flex-col gap-5">
         <PostCard post={post} expanded />
@@ -54,32 +92,36 @@ async function PostDetailScreen({ params }: { params: Promise<{ id: string }> })
               </span>
             ) : null}
           </div>
-          <ol className="mt-4 space-y-4">
-            <li className="flex gap-3">
-              <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#1E293B] text-white">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-              </span>
-              <div>
-                <p className="text-sm font-medium text-slate-800">Report submitted</p>
-                <p className="text-xs leading-5 text-slate-500">
-                  {post.createdAt} · {post.location.area}
-                </p>
-              </div>
-            </li>
-            <li className="flex gap-3">
-              <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
-                <ShieldCheck className="h-3.5 w-3.5" />
-              </span>
-              <div>
-                <p className="text-sm font-medium text-slate-800">
-                  {post.verified ? "Verified by neighbours" : "Awaiting community confirmation"}
-                </p>
-                <p className="text-xs leading-5 text-slate-500">
-                  {post.confirms} confirmations · {post.upvotes} upvotes
-                </p>
-              </div>
-            </li>
-          </ol>
+          {timeline.length ? (
+            <ol className="mt-4 space-y-4">
+              {timeline.map((event) => {
+                const { icon: Icon, className } = timelineStyle(event.type);
+                return (
+                  <li key={event.id} className="flex gap-3">
+                    <span
+                      className={`mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${className}`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                    </span>
+                    <div>
+                      <p className="text-sm font-medium text-slate-800">
+                        {timelineText(event)}
+                      </p>
+                      <p className="text-xs leading-5 text-slate-500">
+                        {event.timeAgo}
+                        {event.detail ? ` · ${event.detail}` : ""}
+                      </p>
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          ) : (
+            <p className="mt-4 text-sm leading-6 text-slate-600">
+              No timeline updates yet. {post.confirms} neighbours have marked this as seen and{" "}
+              {post.upvotes} upvoted it.
+            </p>
+          )}
         </section>
 
         <section
@@ -89,33 +131,45 @@ async function PostDetailScreen({ params }: { params: Promise<{ id: string }> })
           <div className="flex items-center gap-2">
             <MessageCircle className="h-4 w-4 text-slate-500" />
             <h2 className="text-base font-semibold tracking-tight text-slate-900">
-              Comments ({post.comments})
+              Comments ({comments.length})
             </h2>
           </div>
 
-          <div className="mt-4 flex flex-col gap-3">
-            {SAMPLE_COMMENTS.map((comment) => (
-              <div
-                key={comment.username}
-                className="rounded-2xl border border-slate-200/70 bg-slate-50/70 p-3.5"
-              >
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className={`inline-flex h-8 w-8 items-center justify-center rounded-full text-[11px] font-semibold text-white ${comment.tint}`}
-                  >
-                    {comment.initials}
-                  </span>
-                  <div>
-                    <p className="text-sm font-medium text-slate-800">{comment.name}</p>
-                    <p className="text-[11px] text-slate-500">
-                      @{comment.username} · {comment.time}
-                    </p>
+          {comments.length ? (
+            <div className="mt-4 flex flex-col gap-3">
+              {comments.map((comment) => (
+                <div
+                  key={comment.id}
+                  className="rounded-2xl border border-slate-200/70 bg-slate-50/70 p-3.5"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span
+                      className={`inline-flex h-8 w-8 items-center justify-center rounded-full text-[11px] font-semibold text-white ${comment.author.tint}`}
+                    >
+                      {comment.author.initials}
+                    </span>
+                    <div>
+                      <p className="text-sm font-medium text-slate-800">
+                        {comment.author.name}
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        @{comment.author.username} · {comment.timeAgo}
+                      </p>
+                    </div>
                   </div>
+                  <p className="mt-2.5 whitespace-pre-line text-sm leading-6 text-slate-600">
+                    {comment.body}
+                  </p>
                 </div>
-                <p className="mt-2.5 text-sm leading-6 text-slate-600">{comment.body}</p>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          ) : (
+            <p className="mt-4 text-sm leading-6 text-slate-600">
+              No comments yet. Be the first neighbour to add an update.
+            </p>
+          )}
+
+          <CommentForm reportId={post.id} />
 
           <Link
             href="/report"
