@@ -13,7 +13,7 @@ export function ResetPasswordForm() {
   return (
     <form action={action} className="flex flex-col gap-4">
       <FormFeedback state={state} />
-      <label className="flex flex-col gap-1 text-sm">
+      <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700">
         New password
         <input
           className={inputClassName}

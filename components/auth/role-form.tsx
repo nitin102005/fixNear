@@ -28,10 +28,10 @@ export function RoleForm({
   const [state, action] = useActionState(updateUserRole, idleAuthState);
 
   return (
-    <form action={action} className="flex flex-col gap-2 sm:flex-row sm:items-center">
+    <form action={action} className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
       <input type="hidden" name="userId" value={userId} />
       <select
-        className={inputClassName}
+        className={`${inputClassName} sm:w-32`}
         name="role"
         defaultValue={role === "admin" ? "admin" : "user"}
         disabled={isSelf}
@@ -40,7 +40,11 @@ export function RoleForm({
         <option value="user">user</option>
         <option value="admin">admin</option>
       </select>
-      {isSelf ? <span className="text-sm text-zinc-500">This is you</span> : <SaveRoleButton />}
+      {isSelf ? (
+        <span className="text-sm text-slate-500">This is you</span>
+      ) : (
+        <SaveRoleButton />
+      )}
       <FormFeedback state={state} />
     </form>
   );

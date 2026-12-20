@@ -5,11 +5,11 @@ export function FormFeedback({ state }: { state: AuthFormState }) {
 
   const tone =
     state.status === "success"
-      ? "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-100"
-      : "border-red-200 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100";
+      ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+      : "border-red-200 bg-red-50 text-[#DC2626]";
 
   return (
-    <p className={`rounded-lg border px-3 py-2 text-sm ${tone}`} role="status">
+    <p className={`rounded-2xl border px-3.5 py-2.5 text-sm leading-6 ${tone}`} role="status">
       {state.message}
     </p>
   );
@@ -17,5 +17,5 @@ export function FormFeedback({ state }: { state: AuthFormState }) {
 
 export function FieldError({ messages }: { messages?: string[] }) {
   if (!messages?.length) return null;
-  return <p className="text-sm text-red-600 dark:text-red-400">{messages[0]}</p>;
+  return <p className="text-sm text-[#DC2626]">{messages[0]}</p>;
 }

@@ -18,8 +18,12 @@ async function LoginScreen({
 
   return (
     <AuthScreen
-      title="Sign in"
-      description="Use Google or your email and password. FixNear checks the session on the server before opening a private page."
+      title="Welcome back"
+      description="Sign in with Google to see local civic reports near you and track fixes together."
+      steps={[
+        { label: "Google account", state: "active" },
+        { label: "Dashboard", state: "upcoming" },
+      ]}
     >
       <LoginForm nextPath={nextPath} notice={params.error?.slice(0, 180)} />
     </AuthScreen>

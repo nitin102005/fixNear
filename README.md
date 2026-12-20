@@ -30,9 +30,13 @@ Auth uses Supabase with server-side sessions (`proxy.ts` refreshes cookies; page
    - `http://localhost:3000/auth/callback`
    - `http://localhost:3000/auth/confirm`
 4. After you sign up, promote the first admin in the SQL editor: `update public.profiles set role = 'admin' where email = 'you@example.com';`
-5. Email links should point at `/auth/confirm` so they work across devices and browsers (PKCE `code` links only work in the browser that started the request):
-   - Confirm signup: `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email&next=/dashboard`
-   - Reset password: `{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery&next=/reset-password`
+5. Auth flow: sign in uses Google OAuth only and lands on `/dashboard` (`/admin` for admins). Sign up uses Google OAuth, then Supabase emails a one-time OTP (`signInWithOtp` on the existing Google user) that must be verified at `/signup/verify`; the temporary Google session is cleared locally before the OTP screen so it cannot bypass verification. The app accepts 6–10 digit OTPs to match Supabase's OTP length setting (Authentication → Providers → Email → OTP Length; default 6).
+6. In Supabase Authentication → Email Templates, set the **Magic Link** template (not just Confirm signup) to the OTP template so `{{ .Token }}` is emailed:
+   ```html
+   <h2>One-Time Passcode</h2>
+   <p>Enter this code to sign in: <strong>{{ .Token }}</strong></p>
+   ```
+   The **Confirm signup** template can use the same OTP HTML for consistency.
 
 ## Learn More
 

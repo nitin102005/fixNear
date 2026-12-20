@@ -162,8 +162,15 @@ to authenticated
 using (public.is_admin())
 with check (public.is_admin());
 
+drop policy if exists "profiles_insert_own" on public.profiles;
+create policy "profiles_insert_own"
+on public.profiles
+for insert
+to authenticated
+with check (id = auth.uid() and role = 'user');
+
 revoke all on public.profiles from anon, authenticated;
-grant select, update on public.profiles to authenticated;
+grant select, insert, update on public.profiles to authenticated;
 
 revoke all on function public.set_updated_at() from public, anon, authenticated;
 revoke all on function public.protect_profile_role() from public, anon, authenticated;

@@ -1,30 +1,39 @@
 "use client";
 
-import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 import Link from "next/link";
-import { signIn, signInWithGoogle } from "@/app/actions/auth";
-import { FieldError, FormFeedback } from "@/components/auth/form-feedback";
-import { inputClassName, secondaryButtonClassName } from "@/components/auth/styles";
-import { SubmitButton } from "@/components/auth/submit-button";
-import { idleAuthState } from "@/lib/auth/schemas";
+import { ShieldCheck } from "lucide-react";
+import { signInWithGoogle } from "@/app/actions/auth";
+import { GoogleIcon } from "@/components/auth/google-icon";
+import { secondaryButtonClassName } from "@/components/auth/styles";
 
 function GoogleButton() {
   const { pending } = useFormStatus();
   return (
     <button type="submit" className={secondaryButtonClassName} disabled={pending}>
-      {pending ? "Redirecting to Google…" : "Continue with Google"}
+      {pending ? (
+        <>
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-slate-700" />
+          Redirecting to Google…
+        </>
+      ) : (
+        <>
+          <GoogleIcon />
+          Continue with Google
+        </>
+      )}
     </button>
   );
 }
 
 export function LoginForm({ nextPath, notice }: { nextPath: string; notice?: string }) {
-  const [state, action] = useActionState(signIn, idleAuthState);
-
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-5">
       {notice ? (
-        <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900 dark:border-red-900 dark:bg-red-950 dark:text-red-100">
+        <p
+          role="alert"
+          className="rounded-2xl border border-red-200 bg-red-50/90 px-3.5 py-2.5 text-sm leading-6 text-[#DC2626]"
+        >
           {notice}
         </p>
       ) : null}
@@ -34,40 +43,14 @@ export function LoginForm({ nextPath, notice }: { nextPath: string; notice?: str
         <GoogleButton />
       </form>
 
-      <form action={action} className="flex flex-col gap-4">
-        <input type="hidden" name="next" value={nextPath} />
-        <FormFeedback state={state} />
-        <label className="flex flex-col gap-1 text-sm">
-          Email
-          <input
-            className={inputClassName}
-            name="email"
-            type="email"
-            autoComplete="email"
-            required
-          />
-          <FieldError messages={state.fieldErrors?.email} />
-        </label>
-        <label className="flex flex-col gap-1 text-sm">
-          Password
-          <input
-            className={inputClassName}
-            name="password"
-            type="password"
-            autoComplete="current-password"
-            required
-          />
-          <FieldError messages={state.fieldErrors?.password} />
-        </label>
-        <SubmitButton pendingLabel="Signing in…">Sign in</SubmitButton>
-      </form>
+      <p className="flex items-center justify-center gap-2 text-xs text-slate-500">
+        <ShieldCheck className="h-3.5 w-3.5 text-[#059669]" />
+        Secure Google OAuth — no passwords stored.
+      </p>
 
-      <p className="text-sm text-zinc-600 dark:text-zinc-400">
-        <Link className="underline" href="/forgot-password">
-          Forgot password
-        </Link>
-        {" · "}
-        <Link className="underline" href="/signup">
+      <p className="border-t border-slate-200/80 pt-5 text-center text-sm text-slate-600">
+        New to FixNear?{" "}
+        <Link className="font-semibold text-[#059669] hover:underline" href="/signup">
           Create an account
         </Link>
       </p>

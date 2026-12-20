@@ -21,7 +21,7 @@ export function ProfileForm({
   return (
     <form action={action} className="flex max-w-md flex-col gap-4">
       <FormFeedback state={state} />
-      <label className="flex flex-col gap-1 text-sm">
+      <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700">
         Name
         <input
           className={inputClassName}
@@ -32,14 +32,14 @@ export function ProfileForm({
         />
         <FieldError messages={state.fieldErrors?.fullName} />
       </label>
-      <label className="flex flex-col gap-1 text-sm">
+      <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700">
         Email
         <input className={inputClassName} defaultValue={email} disabled readOnly />
       </label>
-      <label className="flex flex-col gap-1 text-sm">
+      <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700">
         Role
         <input className={inputClassName} defaultValue={role} disabled readOnly />
-        <span className="text-zinc-500">
+        <span className="text-xs font-normal leading-5 text-slate-500">
           Role is stored in the database. You cannot grant yourself admin access.
         </span>
       </label>

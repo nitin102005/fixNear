@@ -10,7 +10,12 @@ function copySetCookies(from: NextResponse, to: NextResponse) {
 }
 
 function isGuestOnly(pathname: string) {
-  return pathname === "/login" || pathname === "/signup" || pathname === "/forgot-password";
+  return (
+    pathname === "/login" ||
+    pathname === "/signup" ||
+    pathname === "/signup/verify" ||
+    pathname === "/forgot-password"
+  );
 }
 
 function isProtected(pathname: string) {
@@ -47,8 +52,8 @@ export async function updateSession(request: NextRequest) {
 
   let isAuthenticated = false;
   try {
-    const { data } = await supabase.auth.getClaims();
-    isAuthenticated = Boolean(data?.claims?.sub);
+    const { data, error } = await supabase.auth.getUser();
+    isAuthenticated = !error && Boolean(data.user);
   } catch {
     isAuthenticated = false;
   }

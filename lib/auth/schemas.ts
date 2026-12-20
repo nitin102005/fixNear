@@ -27,6 +27,18 @@ export const forgotPasswordSchema = z.object({
   email: emailSchema,
 });
 
+export const otpEmailSchema = z.object({
+  email: emailSchema,
+});
+
+export const otpVerifySchema = z.object({
+  email: emailSchema,
+  token: z
+    .string()
+    .trim()
+    .regex(/^\d{6,10}$/, { error: "Enter the one-time code from your email (6–10 digits)." }),
+});
+
 export const resetPasswordSchema = z.object({
   password: passwordSchema,
 });
@@ -48,6 +60,7 @@ export type AuthFormState = {
   status: "idle" | "error" | "success";
   message?: string;
   fieldErrors?: Partial<Record<string, string[]>>;
+  email?: string;
 };
 
 export const idleAuthState: AuthFormState = { status: "idle" };

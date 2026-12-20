@@ -1,4 +1,5 @@
 import { createServerClient } from "@supabase/ssr";
+import { io } from "next/cache";
 import { cookies } from "next/headers";
 import { getSupabaseEnv } from "@/utils/env";
 
@@ -8,6 +9,7 @@ import { getSupabaseEnv } from "@/utils/env";
  * When this runs during rendering, cookie writes can fail; `proxy.ts` refreshes them.
  */
 export async function createClient() {
+  await io();
   const cookieStore = await cookies();
   const { url, key } = getSupabaseEnv();
 

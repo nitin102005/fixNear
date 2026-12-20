@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { Geist, Geist_Mono } from "next/font/google";
 import { SiteHeader, SiteHeaderFallback } from "@/components/site-header";
+import { SiteHeaderGate } from "@/components/site-header-gate";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -16,7 +17,7 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "FixNear",
-  description: "Report a local problem and follow it through to resolution.",
+  description: "Report local civic issues. Verify together. Track resolution.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -26,8 +27,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
-        <Suspense fallback={<SiteHeaderFallback />}>
-          <SiteHeader />
+        <Suspense fallback={null}>
+          <SiteHeaderGate>
+            <Suspense fallback={<SiteHeaderFallback />}>
+              <SiteHeader />
+            </Suspense>
+          </SiteHeaderGate>
         </Suspense>
         {children}
       </body>

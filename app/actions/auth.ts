@@ -7,6 +7,8 @@ import { safeNextPath } from "@/lib/auth/paths";
 import {
   forgotPasswordSchema,
   loginSchema,
+  otpEmailSchema,
+  otpVerifySchema,
   profileSchema,
   resetPasswordSchema,
   roleChangeSchema,
@@ -14,6 +16,8 @@ import {
   zodFieldErrors,
   type AuthFormState,
 } from "@/lib/auth/schemas";
+import { ensureProfileRole } from "@/lib/auth/profile";
+import { clearSupabaseAuthCookies } from "@/lib/auth/cookies";
 import { requireAccount, requireAdmin } from "@/lib/auth/session";
 import { createClient } from "@/utils/server";
 
@@ -45,6 +49,72 @@ function authFailure(error: { message: string }): AuthFormState {
   }
 
   return { status: "error", message: "That request could not be completed. Try again." };
+}
+
+export async function sendOtpCode(
+  _state: AuthFormState,
+  formData: FormData,
+): Promise<AuthFormState> {
+  const parsed = otpEmailSchema.safeParse({
+    email: formText(formData, "email"),
+  });
+
+  if (!parsed.success) return zodFieldErrors(parsed.error);
+
+  const supabase = await createClient();
+  const { error } = await supabase.auth.signInWithOtp({
+    email: parsed.data.email,
+    options: {
+      shouldCreateUser: false,
+    },
+  });
+
+  if (error) return authFailure(error);
+
+  return {
+    status: "success",
+    message: `We sent a one-time code to ${parsed.data.email}.`,
+    email: parsed.data.email,
+  };
+}
+
+export async function verifyOtpCode(
+  _state: AuthFormState,
+  formData: FormData,
+): Promise<AuthFormState> {
+  const parsed = otpVerifySchema.safeParse({
+    email: formText(formData, "email"),
+    token: formText(formData, "token"),
+  });
+
+  if (!parsed.success) return zodFieldErrors(parsed.error);
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.auth.verifyOtp({
+    email: parsed.data.email,
+    token: parsed.data.token,
+    type: "email",
+  });
+
+  if (error || !data.user) {
+    const message = (error?.message ?? "").toLowerCase();
+    if (
+      message.includes("expired") ||
+      message.includes("invalid") ||
+      message.includes("token") ||
+      message.includes("otp")
+    ) {
+      return {
+        status: "error",
+        message: "That code is invalid or expired. Request a new one.",
+      };
+    }
+    return authFailure(error ?? { message: "" });
+  }
+
+  const role = await ensureProfileRole(data.user);
+  revalidatePath("/", "layout");
+  redirect(role === "admin" ? "/admin" : "/dashboard");
 }
 
 export async function signUp(_state: AuthFormState, formData: FormData): Promise<AuthFormState> {
@@ -120,9 +190,31 @@ export async function signInWithGoogle(formData: FormData) {
   redirect(data.url);
 }
 
+export async function signUpWithGoogle() {
+  const supabase = await createClient();
+  const origin = await getRequestOrigin();
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider: "google",
+    options: {
+      redirectTo: `${origin}/auth/callback?flow=signup`,
+    },
+  });
+
+  if (error || !data.url) {
+    redirect("/signup?error=Google%20sign-up%20could%20not%20be%20started.");
+  }
+
+  redirect(data.url);
+}
+
 export async function signOut() {
   const supabase = await createClient();
-  await supabase.auth.signOut();
+  try {
+    await supabase.auth.signOut({ scope: "local" });
+  } catch {
+    // Still clear cookies so the browser cannot keep a stale session.
+  }
+  await clearSupabaseAuthCookies();
   revalidatePath("/", "layout");
   redirect("/login");
 }

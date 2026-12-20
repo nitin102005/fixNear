@@ -14,19 +14,19 @@ export function ForgotPasswordForm({ notice }: { notice?: string }) {
   return (
     <form action={action} className="flex flex-col gap-4">
       {notice ? (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
+        <p className="rounded-2xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-sm leading-6 text-amber-950">
           {notice}
         </p>
       ) : null}
       <FormFeedback state={state} />
-      <label className="flex flex-col gap-1 text-sm">
+      <label className="flex flex-col gap-1.5 text-sm font-medium text-slate-700">
         Email
         <input className={inputClassName} name="email" type="email" autoComplete="email" required />
         <FieldError messages={state.fieldErrors?.email} />
       </label>
       <SubmitButton pendingLabel="Sending link…">Send reset link</SubmitButton>
-      <p className="text-sm text-zinc-600 dark:text-zinc-400">
-        <Link className="underline" href="/login">
+      <p className="text-center text-sm text-slate-600">
+        <Link className="font-semibold text-[#059669] underline-offset-4 hover:underline" href="/login">
           Back to sign in
         </Link>
       </p>
