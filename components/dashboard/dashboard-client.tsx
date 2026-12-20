@@ -9,7 +9,11 @@ import { CityPicker } from "@/components/dashboard/city-picker";
 import { LocationGate, type GatePhase } from "@/components/dashboard/location-gate";
 import { PostCard } from "@/components/dashboard/post-card";
 import { citiesForState, locationFor, nearestCity, STATES, type CityLocation } from "@/lib/data/locations";
-import { POSTS } from "@/lib/data/posts";
+import {
+  distanceKm,
+  type ActivityEvent,
+  type CivicPost,
+} from "@/lib/data/posts";
 import type { Account } from "@/lib/auth/session";
 
 const STORAGE_KEY = "fixnear.location.v1";
@@ -28,26 +32,24 @@ const FILTERS: Filter[] = [
   "Resolved",
 ];
 
-const NOTIFICATIONS = [
-  {
-    title: "Your report was verified",
-    detail: "3 neighbours confirmed the pothole near 100 Ft Road.",
-    time: "12m ago",
-    tone: "bg-[#059669]",
-  },
-  {
-    title: "Status changed to In Progress",
-    detail: "BBMP crew assigned for the garbage overflow report.",
-    time: "1h ago",
-    tone: "bg-[#1E293B]",
-  },
-  {
-    title: "New comment on a nearby issue",
-    detail: "Priya asked if the water leak is still active.",
-    time: "3h ago",
-    tone: "bg-[#DC2626]",
-  },
-];
+const NOTIFICATION_META: Record<string, { title: string; tone: string }> = {
+  created: { title: "New report nearby", tone: "bg-[#1E293B]" },
+  confirmed: { title: "Marked as seen by a neighbour", tone: "bg-[#059669]" },
+  commented: { title: "New comment on a report", tone: "bg-[#DC2626]" },
+  verified: { title: "Report community verified", tone: "bg-[#059669]" },
+  resolved: { title: "Report marked as fixed", tone: "bg-[#059669]" },
+  rejected: { title: "Report rejected", tone: "bg-[#DC2626]" },
+  status_changed: { title: "Report status updated", tone: "bg-[#1E293B]" },
+};
+
+function notificationTitle(event: ActivityEvent) {
+  return NOTIFICATION_META[event.type]?.title ?? "Report activity";
+}
+
+function notificationDetail(event: ActivityEvent) {
+  const detail = event.detail ? ` — ${event.detail}` : "";
+  return `${event.actorName} on “${event.reportTitle}”${detail}`;
+}
 
 function accountInitials(account: Account) {
   const source = account.fullName || account.email || "FN";
@@ -94,10 +96,16 @@ function saveStoredLocation(location: StoredLocation) {
 
 export function DashboardClient({
   account,
+  posts,
+  notifications,
+  feedError,
   initialMessage,
   profileWarning,
 }: {
   account: Account;
+  posts: CivicPost[];
+  notifications: ActivityEvent[];
+  feedError?: string | null;
   initialMessage?: string;
   profileWarning?: string | null;
 }) {
@@ -197,6 +205,18 @@ export function DashboardClient({
     };
   }, [requestGps]);
 
+  useEffect(() => {
+    if (!notificationsOpen && !showCityModal) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setNotificationsOpen(false);
+        setShowCityModal(false);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [notificationsOpen, showCityModal]);
+
   const handleManualLocation = useCallback((next: CityLocation) => {
     const stored: StoredLocation = { ...next, source: "manual" };
     saveStoredLocation(stored);
@@ -207,19 +227,34 @@ export function DashboardClient({
   }, []);
 
   const filteredPosts = useMemo(() => {
-    let list = [...POSTS];
+    const enriched = posts.map((post) => {
+      const km =
+        location && Number.isFinite(post.location.lat) && Number.isFinite(post.location.lng)
+          ? distanceKm(location.lat, location.lng, post.location.lat, post.location.lng)
+          : undefined;
+      return {
+        ...post,
+        location: { ...post.location, distanceKm: km },
+      };
+    });
+
+    let list = enriched;
     if (filter === "Verified") {
-      list = list.filter((post) => post.verified);
+      list = list.filter((post) => post.verified || post.status === "verified");
     } else if (filter === "Resolved") {
       list = list.filter((post) => post.status === "resolved");
     } else if (filter !== "Nearby") {
       list = list.filter((post) => post.category === filter);
     }
     if (filter === "Nearby") {
-      list.sort((a, b) => a.location.distanceKm - b.location.distanceKm);
+      list = [...list].sort(
+        (a, b) =>
+          (a.location.distanceKm ?? Number.POSITIVE_INFINITY) -
+          (b.location.distanceKm ?? Number.POSITIVE_INFINITY),
+      );
     }
     return list;
-  }, [filter]);
+  }, [filter, location, posts]);
 
   if (phase !== "granted") {
     return (
@@ -247,9 +282,9 @@ export function DashboardClient({
   const avatarInitials = accountInitials(account);
 
   return (
-    <div className="relative min-h-screen">
-      <div className="pointer-events-none fixed -left-32 top-20 h-80 w-80 rounded-full bg-emerald-500/8 blur-3xl" />
-      <div className="pointer-events-none fixed -right-24 top-1/3 h-80 w-80 rounded-full bg-slate-500/8 blur-3xl" />
+    <div className="relative min-h-dvh">
+      <div aria-hidden className="pointer-events-none fixed -left-32 top-20 h-80 w-80 rounded-full bg-emerald-500/8 blur-3xl" />
+      <div aria-hidden className="pointer-events-none fixed -right-24 top-1/3 h-80 w-80 rounded-full bg-slate-500/8 blur-3xl" />
 
       <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-white/75 backdrop-blur-md">
         <div className="mx-auto flex h-16 w-full max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
@@ -258,7 +293,8 @@ export function DashboardClient({
             <button
               type="button"
               onClick={() => setShowCityModal(true)}
-              className="hidden h-9 items-center gap-1.5 rounded-full border border-slate-200 bg-white/80 px-3 text-xs font-medium text-slate-600 transition-colors hover:bg-white sm:inline-flex"
+              aria-label={`Change location, currently ${location.city}`}
+              className="hidden h-9 items-center gap-1.5 rounded-full border border-slate-200 bg-white/80 px-3 text-xs font-medium text-slate-600 transition-colors hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 sm:inline-flex"
             >
               <MapPin className="h-3.5 w-3.5 text-[#059669]" />
               {location.city}
@@ -270,7 +306,8 @@ export function DashboardClient({
             <button
               type="button"
               onClick={() => setShowCityModal(true)}
-              className="inline-flex h-9 max-w-[9.5rem] items-center gap-1.5 rounded-full border border-slate-200 bg-white/80 px-3 text-xs font-medium text-slate-600 sm:hidden"
+              aria-label={`Change location, currently ${location.city}`}
+              className="inline-flex h-9 max-w-[9.5rem] items-center gap-1.5 rounded-full border border-slate-200 bg-white/80 px-3 text-xs font-medium text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 sm:hidden"
             >
               <MapPin className="h-3.5 w-3.5 shrink-0 text-[#059669]" />
               <span className="truncate">{location.city}</span>
@@ -281,11 +318,14 @@ export function DashboardClient({
                 type="button"
                 aria-label="Notifications"
                 aria-expanded={notificationsOpen}
+                aria-haspopup="dialog"
                 onClick={() => setNotificationsOpen((open) => !open)}
-                className="relative inline-flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/80 text-slate-600 transition-colors hover:bg-white hover:text-slate-900"
+                className="relative inline-flex h-10 w-10 items-center justify-center rounded-full border border-slate-200 bg-white/80 text-slate-600 transition-colors hover:bg-white hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
               >
                 <Bell className="h-4 w-4" />
-                <span className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-[#DC2626] ring-2 ring-white" />
+                {notifications.length ? (
+                  <span className="absolute right-2.5 top-2.5 h-2 w-2 rounded-full bg-[#DC2626] ring-2 ring-white" />
+                ) : null}
               </button>
 
               {notificationsOpen ? (
@@ -296,31 +336,49 @@ export function DashboardClient({
                     onClick={() => setNotificationsOpen(false)}
                     className="fixed inset-0 z-10 cursor-default"
                   />
-                  <div className="absolute right-0 z-20 mt-2 w-72 rounded-2xl border border-slate-200/80 bg-white/95 p-2 shadow-xl shadow-slate-900/10 backdrop-blur-md">
+                  <div
+                    role="dialog"
+                    aria-label="Notifications"
+                    className="absolute right-0 z-20 mt-2 w-72 rounded-2xl border border-slate-200/80 bg-white/95 p-2 shadow-xl shadow-slate-900/10 backdrop-blur-md"
+                  >
                     <div className="flex items-center justify-between px-2 py-1.5">
                       <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">
                         Notifications
                       </p>
                       <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-[#059669]">
-                        3 new
+                        {notifications.length} recent
                       </span>
                     </div>
-                    <div className="flex flex-col">
-                      {NOTIFICATIONS.map((item) => (
-                        <div
-                          key={item.title}
-                          className="flex gap-2.5 rounded-xl px-2 py-2.5 hover:bg-slate-50"
-                        >
-                          <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${item.tone}`} />
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium text-slate-800">{item.title}</p>
-                            <p className="mt-0.5 text-xs leading-5 text-slate-500">
-                              {item.detail}
-                            </p>
-                            <p className="mt-1 text-[10px] text-slate-400">{item.time}</p>
-                          </div>
-                        </div>
-                      ))}
+                    <div className="flex max-h-80 flex-col overflow-y-auto">
+                      {notifications.length ? (
+                        notifications.map((item) => (
+                          <Link
+                            key={item.id}
+                            href={`/post/${item.reportId}`}
+                            onClick={() => setNotificationsOpen(false)}
+                            className="flex gap-2.5 rounded-xl px-2 py-2.5 hover:bg-slate-50"
+                          >
+                            <span
+                              className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                                NOTIFICATION_META[item.type]?.tone ?? "bg-slate-400"
+                              }`}
+                            />
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium text-slate-800">
+                                {notificationTitle(item)}
+                              </p>
+                              <p className="mt-0.5 line-clamp-2 text-xs leading-5 text-slate-500">
+                                {notificationDetail(item)}
+                              </p>
+                              <p className="mt-1 text-[10px] text-slate-400">{item.timeAgo}</p>
+                            </div>
+                          </Link>
+                        ))
+                      ) : (
+                        <p className="px-2 py-4 text-center text-xs text-slate-500">
+                          No activity yet. New reports and updates will appear here.
+                        </p>
+                      )}
                     </div>
                   </div>
                 </>
@@ -330,7 +388,7 @@ export function DashboardClient({
             <Link
               href="/dashboard/profile"
               aria-label="Open profile"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#1E293B] text-xs font-semibold text-white ring-2 ring-white transition-opacity hover:opacity-90"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full bg-[#1E293B] text-xs font-semibold text-white ring-2 ring-white transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/30"
             >
               {avatarInitials || "U"}
             </Link>
@@ -440,6 +498,15 @@ export function DashboardClient({
             </div>
           </div>
 
+          {feedError ? (
+            <p
+              role="alert"
+              className="mt-4 rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm leading-6 text-amber-950"
+            >
+              {feedError}
+            </p>
+          ) : null}
+
           <div className="mt-5 flex flex-col gap-4">
             {filteredPosts.length ? (
               filteredPosts.map((post) => <PostCard key={post.id} post={post} />)
@@ -449,19 +516,29 @@ export function DashboardClient({
                   <MapPin className="h-6 w-6" />
                 </span>
                 <h2 className="mt-4 text-base font-semibold text-slate-900">
-                  No reports match these filters
+                  {posts.length ? "No reports match these filters" : "No reports yet"}
                 </h2>
                 <p className="mx-auto mt-1.5 max-w-sm text-sm leading-6 text-slate-600">
-                  Try another category or check back soon — new civic issues appear as neighbours
-                  report them.
+                  {posts.length
+                    ? "Try another category or check back soon — new civic issues appear as neighbours report them."
+                    : "Be the first to report a civic issue in your neighbourhood."}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => setFilter("Nearby")}
-                  className="mt-5 inline-flex h-10 items-center justify-center rounded-full bg-[#1E293B] px-5 text-sm font-semibold text-white transition-colors hover:bg-slate-700"
-                >
-                  Reset filters
-                </button>
+                {posts.length ? (
+                  <button
+                    type="button"
+                    onClick={() => setFilter("Nearby")}
+                    className="mt-5 inline-flex h-10 items-center justify-center rounded-full bg-[#1E293B] px-5 text-sm font-semibold text-white transition-colors hover:bg-slate-700"
+                  >
+                    Reset filters
+                  </button>
+                ) : (
+                  <Link
+                    href="/report"
+                    className="mt-5 inline-flex h-10 items-center justify-center rounded-full bg-[#1E293B] px-5 text-sm font-semibold text-white transition-colors hover:bg-slate-700"
+                  >
+                    Report an issue
+                  </Link>
+                )}
               </div>
             )}
           </div>
@@ -471,8 +548,17 @@ export function DashboardClient({
       <MobileBottomNav />
 
       {showCityModal ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/20 px-4 backdrop-blur-sm">
-          <div className="relative w-full max-w-md rounded-3xl border border-slate-200/80 bg-white/90 p-6 shadow-2xl shadow-slate-900/10 backdrop-blur-md">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/20 px-4 backdrop-blur-sm"
+          onClick={() => setShowCityModal(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="city-modal-title"
+            onClick={(event) => event.stopPropagation()}
+            className="relative w-full max-w-md rounded-3xl border border-slate-200/80 bg-white/90 p-6 shadow-2xl shadow-slate-900/10 backdrop-blur-md"
+          >
             <button
               type="button"
               aria-label="Close location picker"
@@ -481,7 +567,7 @@ export function DashboardClient({
             >
               <X className="h-4 w-4" />
             </button>
-            <h2 className="pr-8 text-lg font-semibold tracking-tight text-slate-900">
+            <h2 id="city-modal-title" className="pr-8 text-lg font-semibold tracking-tight text-slate-900">
               Change location
             </h2>
             <p className="mb-4 mt-1 text-sm leading-6 text-slate-600">

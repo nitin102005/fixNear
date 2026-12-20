@@ -25,7 +25,11 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 Auth uses Supabase with server-side sessions (`proxy.ts` refreshes cookies; pages and server actions re-check the user).
 
 1. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in `.env`.
-2. Run `supabase/migrations/20251219120000_profiles_and_rls.sql` in the Supabase SQL editor. Re-run it after pulling changes to pick up trigger/policy updates.
+2. Run these files in order in the Supabase SQL editor:
+   - `supabase/migrations/20251219120000_profiles_and_rls.sql`
+   - `supabase/migrations/20251220120000_reports_and_civic_actions.sql` (reports, images, upvotes, "seen it" confirmations, comments, activity events, RPCs, RLS, and the `report-images` storage bucket)
+
+   Re-run them after pulling changes to pick up trigger/policy updates.
 3. Add these Redirect URLs in Supabase Authentication → URL configuration (and the production equivalents):
    - `http://localhost:3000/auth/callback`
    - `http://localhost:3000/auth/confirm`

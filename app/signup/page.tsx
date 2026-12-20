@@ -16,10 +16,10 @@ async function SignupScreen({
   return (
     <AuthScreen
       title="Create your account"
-      description="Sign up with Google, then verify the one-time code we email you. New accounts start as normal users."
+      description="Confirm your email with Google, then enter the 6-digit code we send you. New accounts start as normal users."
       steps={[
-        { label: "Google account", state: "active" },
-        { label: "Verify OTP", state: "upcoming" },
+        { label: "Email", state: "active" },
+        { label: "6-digit OTP", state: "upcoming" },
       ]}
     >
       <SignupForm notice={params.error?.slice(0, 180)} />

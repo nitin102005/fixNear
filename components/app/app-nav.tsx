@@ -35,7 +35,7 @@ export function AppSidebar({ role }: { role: string }) {
       <p className="px-3 pb-2 pt-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">
         Workspace
       </p>
-      <nav className="flex flex-col gap-1">
+      <nav aria-label="Primary" className="flex flex-col gap-1">
         {NAV_ITEMS.map((item) => {
           const active = isActive(pathname, item.href);
           const Icon = item.icon;
@@ -43,7 +43,8 @@ export function AppSidebar({ role }: { role: string }) {
             <Link
               key={item.href}
               href={item.href}
-              className={`flex items-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-medium transition-colors ${
+              aria-current={active ? "page" : undefined}
+              className={`flex items-center gap-3 rounded-2xl px-3 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${
                 item.primary
                   ? "bg-[#059669] text-white shadow-sm shadow-emerald-900/20 hover:bg-emerald-700"
                   : active
@@ -94,7 +95,10 @@ export function MobileBottomNav() {
   const pathname = usePathname();
 
   return (
-    <nav className="fixed bottom-4 left-1/2 z-40 flex w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 items-center justify-between rounded-full border border-slate-700/60 bg-[#1E293B]/95 px-2 py-2 text-slate-300 shadow-2xl shadow-slate-950/25 backdrop-blur-md md:hidden">
+    <nav
+      aria-label="Primary mobile navigation"
+      className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-40 flex w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2 items-center justify-between rounded-full border border-slate-700/60 bg-[#1E293B]/95 px-2 py-2 text-slate-300 shadow-2xl shadow-slate-950/25 backdrop-blur-md md:hidden"
+    >
       {NAV_ITEMS.map((item) => {
         const active = isActive(pathname, item.href);
         const Icon = item.icon;
@@ -105,7 +109,8 @@ export function MobileBottomNav() {
               key={item.href}
               href={item.href}
               aria-label="Report an issue"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#059669] text-white shadow-lg shadow-emerald-950/30 transition-transform active:scale-95"
+              aria-current={active ? "page" : undefined}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#059669] text-white shadow-lg shadow-emerald-950/30 transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
             >
               <Plus className="h-5 w-5" />
             </Link>
@@ -116,7 +121,8 @@ export function MobileBottomNav() {
           <Link
             key={item.href}
             href={item.href}
-            className={`flex min-w-0 flex-1 flex-col items-center gap-1 rounded-full px-1 py-1.5 text-[10px] font-medium transition-colors ${
+            aria-current={active ? "page" : undefined}
+            className={`flex min-w-0 flex-1 flex-col items-center gap-1 rounded-full px-1 py-1.5 text-[10px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 ${
               active ? "text-white" : "text-slate-400 hover:text-slate-200"
             }`}
           >

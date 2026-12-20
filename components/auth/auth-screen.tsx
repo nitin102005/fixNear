@@ -19,9 +19,9 @@ export function AuthScreen({
   children: ReactNode;
 }) {
   return (
-    <main className="relative flex min-h-screen flex-1 items-center justify-center overflow-hidden px-4 py-10 sm:px-6">
-      <div className="pointer-events-none absolute -left-24 top-10 h-64 w-64 rounded-full bg-emerald-500/10 blur-3xl" />
-      <div className="pointer-events-none absolute -right-20 bottom-10 h-72 w-72 rounded-full bg-slate-500/10 blur-3xl" />
+    <main className="relative flex min-h-dvh flex-1 items-center justify-center overflow-hidden px-4 py-8 sm:px-6 sm:py-10">
+      <div aria-hidden className="pointer-events-none absolute -left-24 top-10 h-64 w-64 rounded-full bg-emerald-500/10 blur-3xl" />
+      <div aria-hidden className="pointer-events-none absolute -right-20 bottom-10 h-72 w-72 rounded-full bg-slate-500/10 blur-3xl" />
 
       <div className="relative z-10 w-full max-w-md rounded-3xl border border-slate-200/80 bg-white/80 p-6 shadow-xl shadow-slate-900/5 backdrop-blur-md sm:p-8">
         <div className="flex justify-center">
@@ -31,7 +31,11 @@ export function AuthScreen({
         {steps?.length ? (
           <ol className="mt-6 flex items-center gap-2" aria-label="Sign-in progress">
             {steps.map((step, index) => (
-              <li key={step.label} className="flex min-w-0 flex-1 items-center gap-2">
+              <li
+                key={step.label}
+                aria-current={step.state === "active" ? "step" : undefined}
+                className="flex min-w-0 flex-1 items-center gap-2"
+              >
                 <span
                   className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
                     step.state === "done"

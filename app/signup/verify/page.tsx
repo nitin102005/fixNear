@@ -19,10 +19,10 @@ async function SignupVerifyScreen({
   return (
     <AuthScreen
       title="Verify your email"
-      description="We sent a one-time code to your Google email. Enter it to finish creating your FixNear account."
+      description="Enter the 6-digit one-time code we sent to your Google email to finish creating your FixNear account."
       steps={[
-        { label: "Google account", state: "done" },
-        { label: "Verify OTP", state: "active" },
+        { label: "Email", state: "done" },
+        { label: "6-digit OTP", state: "active" },
       ]}
     >
       <OtpVerifyForm email={parsed.data.email} />
