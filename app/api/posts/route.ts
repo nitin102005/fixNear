@@ -14,23 +14,24 @@ import {
   SCHEMA_SETUP_MESSAGE,
 } from "@/lib/data/reports";
 import { REPORT_TRUST_COLUMNS } from "@/lib/data/report-trust";
+import { nearestCity } from "@/lib/data/locations";
 import { createClient } from "@/utils/server";
 
 const MIN_PHOTOS = 1;
 const MAX_PHOTOS = 2;
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+const MAX_GPS_ACCURACY_M = 100;
 
 const createPostSchema = z.object({
   title: z.string().trim().min(4).max(120),
   description: z.string().trim().min(10).max(2000),
   category: z.enum(POST_CATEGORIES),
   urgent: z.boolean().default(false),
-  state: z.string().trim().max(80).default(""),
-  city: z.string().trim().min(1).max(80),
   area: z.string().trim().min(1).max(120),
   locationName: z.string().trim().min(1).max(160),
   latitude: z.number().min(-90).max(90),
   longitude: z.number().min(-180).max(180),
+  accuracy: z.number().min(0).max(MAX_GPS_ACCURACY_M),
 });
 
 function photoExtension(file: File) {
@@ -175,12 +176,11 @@ export async function POST(request: Request) {
       description: String(formData.get("description") ?? ""),
       category: String(formData.get("category") ?? ""),
       urgent: formData.get("urgent") === "true" || formData.get("urgent") === "on",
-      state: String(formData.get("state") ?? ""),
-      city: String(formData.get("city") ?? ""),
       area: String(formData.get("area") ?? ""),
       locationName: String(formData.get("locationName") ?? ""),
       latitude: Number(formData.get("latitude")),
       longitude: Number(formData.get("longitude")),
+      accuracy: Number(formData.get("accuracy")),
     });
 
     if (!parsed.success) {
@@ -209,6 +209,13 @@ export async function POST(request: Request) {
       );
     }
     parsedInput = parsed.data;
+  }
+
+  if (parsedInput.latitude === 0 && parsedInput.longitude === 0) {
+    return NextResponse.json(
+      { ok: false, message: "Live GPS coordinates are required." },
+      { status: 400 },
+    );
   }
 
   if (contentType.includes("multipart/form-data")) {
@@ -251,6 +258,7 @@ export async function POST(request: Request) {
     uploaded.push({ url: publicUrl.publicUrl, path });
   }
 
+  const detectedLocation = nearestCity(parsedInput.latitude, parsedInput.longitude);
   const reportInsert = {
     author_id: user.id,
     title: parsedInput.title,
@@ -259,8 +267,8 @@ export async function POST(request: Request) {
     urgent: parsedInput.urgent,
     status: "open",
     verified: false,
-    state: parsedInput.state,
-    city: parsedInput.city,
+    state: detectedLocation.state,
+    city: detectedLocation.city,
     area: parsedInput.area,
     location_name: parsedInput.locationName,
     latitude: parsedInput.latitude,

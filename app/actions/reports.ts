@@ -17,10 +17,12 @@ import {
   POST_CATEGORIES,
   type ReportComment,
 } from "@/lib/data/posts";
+import { nearestCity } from "@/lib/data/locations";
 
 const MIN_PHOTOS = 1;
 const MAX_PHOTOS = 2;
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+const MAX_GPS_ACCURACY_M = 100;
 
 const reportSchema = z.object({
   title: z
@@ -35,12 +37,17 @@ const reportSchema = z.object({
     .max(2000, "Description must be 2000 characters or fewer."),
   category: z.enum(POST_CATEGORIES, { error: "Choose a valid category." }),
   urgent: z.boolean(),
-  state: z.string().trim().max(80),
-  city: z.string().trim().min(1, "Choose a city.").max(80),
   area: z.string().trim().min(1, "Enter the area or neighbourhood.").max(120),
   locationName: z.string().trim().min(1, "Enter a landmark or street name.").max(160),
   latitude: z.number().min(-90).max(90),
   longitude: z.number().min(-180).max(180),
+  accuracy: z
+    .number()
+    .min(0, "Live GPS accuracy is required.")
+    .max(
+      MAX_GPS_ACCURACY_M,
+      `Live GPS accuracy must be within ${MAX_GPS_ACCURACY_M} m. Move to an open area and retry.`,
+    ),
 });
 
 const commentSchema = z
@@ -124,12 +131,11 @@ export async function createReportAction(
     description: formText(formData, "description"),
     category: formText(formData, "category"),
     urgent: formData.get("urgent") === "on" || formData.get("urgent") === "true",
-    state: formText(formData, "state"),
-    city: formText(formData, "city"),
     area: formText(formData, "area"),
     locationName: formText(formData, "locationName"),
     latitude: formNumber(formData, "latitude"),
     longitude: formNumber(formData, "longitude"),
+    accuracy: formNumber(formData, "accuracy"),
   });
 
   if (!parsed.success) {
@@ -137,6 +143,14 @@ export async function createReportAction(
       ok: false,
       message: "Check the highlighted fields.",
       fieldErrors: fieldErrorsFrom(parsed.error),
+    };
+  }
+
+  if (parsed.data.latitude === 0 && parsed.data.longitude === 0) {
+    return {
+      ok: false,
+      message: "Wait for a live GPS location before submitting.",
+      fieldErrors: { latitude: "Live GPS coordinates are required." },
     };
   }
 
@@ -204,6 +218,7 @@ export async function createReportAction(
     uploaded.push({ url: publicUrl.publicUrl, path });
   }
 
+  const detectedLocation = nearestCity(parsed.data.latitude, parsed.data.longitude);
   const reportInsert = {
     author_id: account.id,
     title: parsed.data.title,
@@ -212,8 +227,8 @@ export async function createReportAction(
     urgent: parsed.data.urgent,
     status: "open",
     verified: false,
-    state: parsed.data.state,
-    city: parsed.data.city,
+    state: detectedLocation.state,
+    city: detectedLocation.city,
     area: parsed.data.area,
     location_name: parsed.data.locationName,
     latitude: parsed.data.latitude,
