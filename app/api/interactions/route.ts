@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { isMissingSchemaError, isUuid, SCHEMA_SETUP_MESSAGE } from "@/lib/data/reports";
+import {
+  isMissingCriticalColumnError,
+  isMissingSchemaError,
+  isUuid,
+  SCHEMA_SETUP_MESSAGE,
+} from "@/lib/data/reports";
 import { createClient } from "@/utils/server";
 
 const interactionSchema = z.object({
@@ -61,11 +66,25 @@ export async function POST(request: Request) {
         );
       }
 
-      const { data: reportRow } = await supabase
+      const { data: reportRow, error: reportError } = await supabase
         .from("reports")
         .select("upvotes_count, is_critical, escalated_at")
         .eq("id", reportId)
         .maybeSingle();
+
+      if (reportError && isMissingCriticalColumnError(reportError)) {
+        const { data: fallbackRow } = await supabase
+          .from("reports")
+          .select("upvotes_count")
+          .eq("id", reportId)
+          .maybeSingle();
+        return NextResponse.json({
+          ok: true,
+          active: desiredActive,
+          count: fallbackRow?.upvotes_count ?? 0,
+          isCritical: false,
+        });
+      }
 
       return NextResponse.json({
         ok: true,

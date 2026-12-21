@@ -7,7 +7,11 @@ import {
   type PostCategory,
   type PostStatus,
 } from "@/lib/data/posts";
-import { isMissingSchemaError, SCHEMA_SETUP_MESSAGE } from "@/lib/data/reports";
+import {
+  isMissingCriticalColumnError,
+  isMissingSchemaError,
+  SCHEMA_SETUP_MESSAGE,
+} from "@/lib/data/reports";
 import { createClient } from "@/utils/server";
 
 const MIN_PHOTOS = 1;
@@ -52,30 +56,48 @@ export async function GET(request: Request) {
   const radius = parseFiniteNumber(url.searchParams.get("radius"));
 
   const supabase = await createClient();
-  let query = supabase
-    .from("reports")
-    .select(
+  const queryPosts = (columns: string) => {
+    let query = supabase
+      .from("reports")
+      .select(columns)
+      .order("created_at", { ascending: false });
+
+    if (category && (POST_CATEGORIES as readonly string[]).includes(category)) {
+      query = query.eq("category", category as PostCategory);
+    }
+    if (status && (POST_STATUSES as readonly string[]).includes(status)) {
+      query = query.eq("status", status as PostStatus);
+    }
+    if (isCriticalParam === "true") {
+      query = query.eq("is_critical", true);
+    } else if (isCriticalParam === "false") {
+      query = query.eq("is_critical", false);
+    }
+    return query;
+  };
+
+  let result = await queryPosts(
+    `id, author_id, title, description, category, status, urgent, verified,
+     created_at, resolved_at, state, city, area, location_name, latitude, longitude,
+     upvotes_count, confirmations_count, comments_count,
+     is_critical, criticality_score, escalated_at,
+     report_images ( id, url, position )`,
+  );
+
+  if (
+    result.error &&
+    isMissingCriticalColumnError(result.error) &&
+    !isCriticalParam
+  ) {
+    result = (await queryPosts(
       `id, author_id, title, description, category, status, urgent, verified,
        created_at, resolved_at, state, city, area, location_name, latitude, longitude,
        upvotes_count, confirmations_count, comments_count,
-       is_critical, criticality_score, escalated_at,
        report_images ( id, url, position )`,
-    )
-    .order("created_at", { ascending: false });
-
-  if (category && (POST_CATEGORIES as readonly string[]).includes(category)) {
-    query = query.eq("category", category as PostCategory);
-  }
-  if (status && (POST_STATUSES as readonly string[]).includes(status)) {
-    query = query.eq("status", status as PostStatus);
-  }
-  if (isCriticalParam === "true") {
-    query = query.eq("is_critical", true);
-  } else if (isCriticalParam === "false") {
-    query = query.eq("is_critical", false);
+    )) as unknown as typeof result;
   }
 
-  const { data, error } = await query;
+  const { data, error } = result;
 
   if (error) {
     return NextResponse.json(
@@ -90,7 +112,14 @@ export async function GET(request: Request) {
   }
 
   const hasGeoFilter = lat !== null && lng !== null && radius !== null && radius > 0;
-  const rows = (data ?? []).flatMap((row) => {
+  type ReportApiImage = { id: string; url: string; position: number };
+  type ReportApiRow = {
+    latitude: number | null;
+    longitude: number | null;
+    report_images?: ReportApiImage[] | null;
+    [key: string]: unknown;
+  };
+  const rows = ((data ?? []) as unknown as ReportApiRow[]).flatMap((row) => {
     const rowLat = typeof row.latitude === "number" ? row.latitude : null;
     const rowLng = typeof row.longitude === "number" ? row.longitude : null;
     const dist =

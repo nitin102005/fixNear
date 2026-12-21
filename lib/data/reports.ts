@@ -59,8 +59,38 @@ type ReportEventRow = {
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+const REPORT_COLUMNS = `id, author_id, title, description, category, status, urgent, verified,
+  created_at, resolved_at, state, city, area, location_name, latitude, longitude,
+  upvotes_count, confirmations_count, comments_count,
+  is_critical, criticality_score, escalated_at,
+  report_images ( url, position )`;
+
+// Older setups may not have run 002_system_upgrades.sql yet. Core report
+// browsing still works without the optional criticality columns.
+const LEGACY_REPORT_COLUMNS = `id, author_id, title, description, category, status, urgent, verified,
+  created_at, resolved_at, state, city, area, location_name, latitude, longitude,
+  upvotes_count, confirmations_count, comments_count,
+  report_images ( url, position )`;
+
 export const SCHEMA_SETUP_MESSAGE =
-  "Civic reports are not set up yet. Run supabase/migrations/20251220120000_reports_and_civic_actions.sql in the Supabase SQL editor, then refresh.";
+  "Civic reports are not set up yet. Run the Supabase migrations in order (20251219120000_profiles_and_rls.sql, 20251220120000_reports_and_civic_actions.sql, 20261220130000_report_notifications.sql, 002_system_upgrades.sql), then refresh.";
+
+export function isMissingCriticalColumnError(error: {
+  code?: string;
+  message?: string;
+  details?: string | null;
+}) {
+  const message = `${error.message ?? ""} ${error.details ?? ""}`;
+  const mentionsCriticalColumn =
+    /\b(is_critical|criticality_score|escalated_at)\b/.test(message);
+  if (!mentionsCriticalColumn) return false;
+  return (
+    error.code === "42703" ||
+    error.code === "PGRST204" ||
+    /column .*does not exist/i.test(message) ||
+    /could not find the .* column/i.test(message)
+  );
+}
 
 export function isMissingSchemaError(error: {
   code?: string;
@@ -178,17 +208,21 @@ export async function listReports(): Promise<{
   const supabase = await createClient();
   const user = await getAuthUser();
 
-  const { data, error } = await supabase
+  let result = await supabase
     .from("reports")
-    .select(
-      `id, author_id, title, description, category, status, urgent, verified,
-       created_at, resolved_at, state, city, area, location_name, latitude, longitude,
-       upvotes_count, confirmations_count, comments_count,
-       is_critical, criticality_score, escalated_at,
-       report_images ( url, position )`,
-    )
+    .select(REPORT_COLUMNS)
     .order("created_at", { ascending: false })
     .order("position", { referencedTable: "report_images", ascending: true });
+
+  if (result.error && isMissingCriticalColumnError(result.error)) {
+    result = (await supabase
+      .from("reports")
+      .select(LEGACY_REPORT_COLUMNS)
+      .order("created_at", { ascending: false })
+      .order("position", { referencedTable: "report_images", ascending: true })) as unknown as typeof result;
+  }
+
+  const { data, error } = result;
 
   if (error) {
     return {
@@ -246,17 +280,21 @@ export async function getReportDetail(id: string): Promise<{
   const supabase = await createClient();
   const user = await getAuthUser();
 
-  const { data, error } = await supabase
+  let detailResult = await supabase
     .from("reports")
-    .select(
-      `id, author_id, title, description, category, status, urgent, verified,
-       created_at, resolved_at, state, city, area, location_name, latitude, longitude,
-       upvotes_count, confirmations_count, comments_count,
-       is_critical, criticality_score, escalated_at,
-       report_images ( url, position )`,
-    )
+    .select(REPORT_COLUMNS)
     .eq("id", id)
     .maybeSingle();
+
+  if (detailResult.error && isMissingCriticalColumnError(detailResult.error)) {
+    detailResult = (await supabase
+      .from("reports")
+      .select(LEGACY_REPORT_COLUMNS)
+      .eq("id", id)
+      .maybeSingle()) as unknown as typeof detailResult;
+  }
+
+  const { data, error } = detailResult;
 
   if (error) {
     return {
