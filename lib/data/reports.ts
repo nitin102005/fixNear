@@ -40,7 +40,10 @@ type ReportRow = {
   upvotes_count: number;
   confirmations_count: number;
   comments_count: number;
-  report_images?: { url: string; position: number }[] | null;
+  is_critical?: boolean | null;
+  criticality_score?: number | null;
+  escalated_at?: string | null;
+  report_images?: { id?: string; url: string; position: number }[] | null;
 };
 
 type ReportEventRow = {
@@ -159,6 +162,9 @@ function mapReport(
     upvotes: row.upvotes_count ?? 0,
     confirms: row.confirmations_count ?? 0,
     comments: row.comments_count ?? 0,
+    isCritical: Boolean(row.is_critical),
+    criticalityScore: row.criticality_score ?? 0,
+    escalatedAt: row.escalated_at ?? null,
     viewerUpvoted: viewer.id ? viewer.upvoted.has(row.id) : false,
     viewerConfirmed: viewer.id ? viewer.confirmed.has(row.id) : false,
     resolvedAt: row.resolved_at,
@@ -178,6 +184,7 @@ export async function listReports(): Promise<{
       `id, author_id, title, description, category, status, urgent, verified,
        created_at, resolved_at, state, city, area, location_name, latitude, longitude,
        upvotes_count, confirmations_count, comments_count,
+       is_critical, criticality_score, escalated_at,
        report_images ( url, position )`,
     )
     .order("created_at", { ascending: false })
@@ -245,6 +252,7 @@ export async function getReportDetail(id: string): Promise<{
       `id, author_id, title, description, category, status, urgent, verified,
        created_at, resolved_at, state, city, area, location_name, latitude, longitude,
        upvotes_count, confirmations_count, comments_count,
+       is_critical, criticality_score, escalated_at,
        report_images ( url, position )`,
     )
     .eq("id", id)

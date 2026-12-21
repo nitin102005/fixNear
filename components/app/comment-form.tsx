@@ -1,12 +1,17 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
 import { Send } from "lucide-react";
 import { addCommentAction } from "@/app/actions/reports";
+import type { ReportComment } from "@/lib/data/posts";
 
-export function CommentForm({ reportId }: { reportId: string }) {
-  const router = useRouter();
+export function CommentForm({
+  reportId,
+  onCommentAdded,
+}: {
+  reportId: string;
+  onCommentAdded?: (comment: ReportComment) => void;
+}) {
   const [body, setBody] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -31,7 +36,9 @@ export function CommentForm({ reportId }: { reportId: string }) {
     }
 
     setBody("");
-    router.refresh();
+    if (result.comment) {
+      onCommentAdded?.(result.comment);
+    }
   }
 
   return (

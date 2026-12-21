@@ -1,81 +1,90 @@
 import { Suspense } from "react";
-import { Users } from "lucide-react";
+import {
+  AdminDashboard,
+  type AdminStats,
+  type CriticalReportItem,
+} from "@/components/admin/admin-dashboard";
 import { SubpageShell } from "@/components/app/subpage-shell";
-import { RoleForm } from "@/components/auth/role-form";
 import { listAccountsForAdmin, requireAdmin } from "@/lib/auth/session";
+import { createClient } from "@/utils/server";
+
+const EMPTY_STATS: AdminStats = {
+  total_users: 0,
+  total_posts: 0,
+  critical_posts: 0,
+  solved_posts: 0,
+  by_category: [],
+  by_status: [],
+};
 
 async function AdminScreen() {
   const admin = await requireAdmin();
-  const { users, error } = await listAccountsForAdmin();
+  const supabase = await createClient();
+
+  const [usersResult, statsResult, criticalResult] = await Promise.all([
+    listAccountsForAdmin(),
+    supabase.rpc("get_admin_dashboard_stats"),
+    supabase
+      .from("reports")
+      .select(
+        `id, title, category, status, city, area, latitude, longitude,
+         upvotes_count, criticality_score, escalated_at,
+         report_images ( url, position )`,
+      )
+      .eq("is_critical", true)
+      .order("criticality_score", { ascending: false })
+      .order("upvotes_count", { ascending: false }),
+  ]);
+
+  const stats: AdminStats =
+    !statsResult.error && statsResult.data
+      ? {
+          ...EMPTY_STATS,
+          ...(statsResult.data as Partial<AdminStats>),
+        }
+      : EMPTY_STATS;
+
+  const statsError = statsResult.error
+    ? "Analytics RPC is not ready yet. Run supabase/migrations/002_system_upgrades.sql in Supabase SQL editor."
+    : null;
+
+  const criticalReports: CriticalReportItem[] = (criticalResult.data ?? []).map((row) => {
+    const sortedImages = [...(row.report_images ?? [])].sort((a, b) => a.position - b.position);
+    return {
+      id: row.id,
+      title: row.title,
+      category: row.category,
+      status: row.status,
+      city: row.city ?? "",
+      area: row.area ?? "",
+      latitude: row.latitude ?? null,
+      longitude: row.longitude ?? null,
+      upvotesCount: row.upvotes_count ?? 0,
+      criticalityScore: row.criticality_score ?? 0,
+      escalatedAt: row.escalated_at ?? null,
+      imageUrl: sortedImages[0]?.url ?? null,
+    };
+  });
+
+  const criticalError = criticalResult.error
+    ? "Critical reports could not be loaded yet. Run supabase/migrations/002_system_upgrades.sql in Supabase SQL editor."
+    : null;
 
   return (
     <SubpageShell
       account={admin}
       title="Admin tools"
-      description={`Signed in as ${admin.email}. Role changes are checked again in the server action and by the database policy. A normal user who opens this URL is sent back to the dashboard.`}
+      description={`Signed in as ${admin.email}. Monitor civic KPIs, escalated critical reports, and account roles.`}
     >
-      {error ? (
-        <p
-          role="alert"
-          className="rounded-2xl border border-red-200 bg-red-50/90 px-3.5 py-2.5 text-sm leading-6 text-[#DC2626]"
-        >
-          {error}
-        </p>
-      ) : (
-        <section className="rounded-3xl border border-slate-200/80 bg-white/75 p-4 shadow-sm shadow-slate-900/5 backdrop-blur-md sm:p-5">
-          <div className="mb-4 flex items-center gap-2 px-1">
-            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-slate-900 text-white">
-              <Users className="h-4 w-4" />
-            </span>
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900">People</h2>
-              <p className="text-xs text-slate-500">
-                {users.length} {users.length === 1 ? "account" : "accounts"} found
-              </p>
-            </div>
-          </div>
-
-          <div className="overflow-x-auto rounded-2xl border border-slate-200/80">
-            <table className="w-full min-w-[640px] text-left text-sm">
-              <thead className="border-b border-slate-200/80 bg-slate-50/80 text-xs uppercase tracking-[0.12em] text-slate-500">
-                <tr>
-                  <th className="px-4 py-3 font-semibold">Name</th>
-                  <th className="px-4 py-3 font-semibold">Email</th>
-                  <th className="px-4 py-3 font-semibold">Role</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.length ? (
-                  users.map((user) => (
-                    <tr
-                      key={user.id}
-                      className="border-b border-slate-100 last:border-b-0 hover:bg-slate-50/60"
-                    >
-                      <td className="px-4 py-3 font-medium text-slate-800">
-                        {user.fullName || "—"}
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">{user.email || "—"}</td>
-                      <td className="px-4 py-3">
-                        <RoleForm
-                          userId={user.id}
-                          role={user.role}
-                          isSelf={user.id === admin.id}
-                        />
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={3} className="px-4 py-8 text-center text-sm text-slate-500">
-                      No accounts to show yet.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
+      <AdminDashboard
+        adminId={admin.id}
+        stats={stats}
+        statsError={statsError}
+        criticalReports={criticalReports}
+        criticalError={criticalError}
+        users={usersResult.users}
+        usersError={usersResult.error}
+      />
     </SubpageShell>
   );
 }
