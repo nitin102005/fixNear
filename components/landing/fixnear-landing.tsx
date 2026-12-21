@@ -167,7 +167,7 @@ function Img({
           alt={alt}
           loading="lazy"
           onError={() => setOk(false)}
-          className={`absolute inset-0 h-full w-full object-cover grayscale-[35%] contrast-[1.05] ${imgClassName}`}
+          className={`absolute inset-0 h-full w-full object-cover grayscale-35 contrast-[1.05] ${imgClassName}`}
         />
       ) : null}
     </div>
@@ -490,7 +490,7 @@ export default function FixNearLanding() {
         {!loaded && (
           <motion.div
             key="loader"
-            className="fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden"
+            className="fixed inset-0 z-100 flex flex-col items-center justify-center overflow-hidden"
             style={{ background: INK }}
             exit={{ y: "-100%" }}
             transition={{ duration: 1, ease: [0.76, 0, 0.24, 1] }}
@@ -505,7 +505,7 @@ export default function FixNearLanding() {
                 Fix<span className="font-medium text-zinc-500">Near</span>
               </motion.p>
             </div>
-            <div className="mt-10 h-[2px] w-56 overflow-hidden rounded-full bg-white/12 sm:w-72">
+            <div className="mt-10 h-0.5 w-56 overflow-hidden rounded-full bg-white/12 sm:w-72">
               <div className="h-full rounded-full bg-white" style={{ width: `${progress}%` }} />
             </div>
             <p className="mt-4 text-xs tabular-nums tracking-[0.28em] text-zinc-400">{progress}%</p>
@@ -515,7 +515,7 @@ export default function FixNearLanding() {
 
       {/* ============================ HEADER ============================ */}
       <header className="fixed inset-x-0 top-0 z-50">
-        <div className="mx-auto flex max-w-[90rem] items-center justify-between px-5 py-4 sm:px-8">
+        <div className="mx-auto flex max-w-360 items-center justify-between px-5 py-4 sm:px-8">
           <button
             onClick={() => goToPanel(0, 2)}
             className={`fn-display text-xl font-semibold tracking-[-0.03em] transition-colors duration-500 ${
@@ -576,7 +576,7 @@ export default function FixNearLanding() {
               {String(i + 1).padStart(2, "0")} {p.label}
             </span>
             <span
-              className="block h-[2px] rounded-full bg-current transition-all duration-500"
+              className="block h-0.5 rounded-full bg-current transition-all duration-500"
               style={{ width: i === active ? 28 : 10, opacity: i === active ? 1 : 0.4 }}
             />
           </button>
@@ -588,7 +588,7 @@ export default function FixNearLanding() {
         {menuOpen && (
           <motion.div
             key="menu"
-            className="fixed inset-0 z-[90] flex flex-col px-6 py-5 text-white"
+            className="fixed inset-0 z-90 flex flex-col px-6 py-5 text-white"
             style={{ background: INK }}
             initial={{ clipPath: "circle(0% at 92% 6%)" }}
             animate={{ clipPath: "circle(150% at 92% 6%)" }}
@@ -658,7 +658,7 @@ export default function FixNearLanding() {
         {contactOpen && (
           <motion.div
             key="contact"
-            className="fixed inset-0 z-[95] flex items-center justify-center bg-black/75 p-5"
+            className="fixed inset-0 z-95 flex items-center justify-center bg-black/75 p-5"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -673,7 +673,7 @@ export default function FixNearLanding() {
               animate={{ y: 0, scale: 1, opacity: 1 }}
               exit={{ y: 30, scale: 0.97, opacity: 0 }}
               transition={{ type: "spring", stiffness: 260, damping: 26 }}
-              className="relative w-full max-w-md rounded-[2rem] bg-[#F4F3F0] p-8"
+              className="relative w-full max-w-md rounded-4xl bg-[#F4F3F0] p-8"
             >
               <button
                 aria-label="Close"
@@ -730,7 +730,7 @@ export default function FixNearLanding() {
             </Marquee>
           </div>
 
-          <div className="relative z-10 mx-auto grid h-full max-w-[90rem] grid-cols-1 content-center items-center gap-6 px-5 pb-6 pt-20 sm:px-8 lg:grid-cols-2 lg:gap-14">
+          <div className="relative z-10 mx-auto grid h-full max-w-360 grid-cols-1 content-center items-center gap-6 px-5 pb-6 pt-20 sm:px-8 lg:grid-cols-2 lg:gap-14">
             <div>
               <Reveal>
                 <p className={`${eyebrow} text-[#52525B]`}>Community powered</p>
@@ -785,7 +785,7 @@ export default function FixNearLanding() {
               className="relative mx-auto h-[36dvh] w-auto max-w-full lg:h-[62dvh]"
               style={{ aspectRatio: "4 / 5" }}
             >
-              <div className="relative h-full w-full overflow-hidden rounded-[2rem] bg-[#0C0C0D] sm:rounded-[2.5rem]">
+              <div className="relative h-full w-full overflow-hidden rounded-4xl bg-[#0C0C0D] sm:rounded-[2.5rem]">
                 <AnimatePresence mode="popLayout">
                   <motion.div
                     key={slide}
@@ -807,14 +807,14 @@ export default function FixNearLanding() {
                   </motion.div>
                 </AnimatePresence>
               </div>
-              <div aria-hidden className="absolute -bottom-4 -right-4 -z-10 h-full w-full rounded-[2rem] bg-[#CFCDC7] sm:rounded-[2.5rem]" />
+              <div aria-hidden className="absolute -bottom-4 -right-4 -z-10 h-full w-full rounded-4xl bg-[#CFCDC7] sm:rounded-[2.5rem]" />
             </div>
           </div>
         </Panel>
 
         {/* 3. HOW IT WORKS */}
         <Panel index={2} progress={scrollYProgress}>
-          <div className="relative z-10 mx-auto grid h-full max-w-[90rem] grid-cols-1 content-center gap-6 px-5 pb-6 pt-20 sm:px-8 lg:grid-cols-[0.8fr_1.2fr] lg:gap-14">
+          <div className="relative z-10 mx-auto grid h-full max-w-360 grid-cols-1 content-center gap-6 px-5 pb-6 pt-20 sm:px-8 lg:grid-cols-[0.8fr_1.2fr] lg:gap-14">
             <div className="lg:self-center">
               <Reveal>
                 <p className={`${eyebrow} text-[#52525B]`}>How FixNear works</p>
@@ -846,7 +846,7 @@ export default function FixNearLanding() {
                       <motion.h3
                         variants={{ rest: { x: 0 }, hover: { x: 12 } }}
                         transition={{ type: "spring", stiffness: 260, damping: 24 }}
-                        className="fn-display text-xl font-semibold tracking-[-0.025em] sm:text-3xl"
+                        className="fn-display text-xl font-semibold tracking-tight sm:text-3xl"
                       >
                         {r.title}
                       </motion.h3>
@@ -871,7 +871,7 @@ export default function FixNearLanding() {
 
         {/* 4. FEATURES */}
         <Panel index={3} progress={scrollYProgress}>
-          <div className="relative z-10 mx-auto grid h-full max-w-[90rem] grid-cols-1 content-center gap-6 px-5 pb-6 pt-20 text-white sm:px-8 lg:grid-cols-[1fr_auto] lg:items-center lg:gap-16">
+          <div className="relative z-10 mx-auto grid h-full max-w-360 grid-cols-1 content-center gap-6 px-5 pb-6 pt-20 text-white sm:px-8 lg:grid-cols-[1fr_auto] lg:items-center lg:gap-16">
             <div>
               <Reveal>
                 <p className={`${eyebrow} text-zinc-400`}>Explore FixNear</p>
@@ -902,7 +902,7 @@ export default function FixNearLanding() {
                     <Img
                       src={f.img}
                       alt={f.title}
-                      className="h-full w-full transition-transform duration-[1200ms] ease-out group-hover:scale-110"
+                      className="h-full w-full transition-transform duration-1200 ease-out group-hover:scale-110"
                     />
                     <div className="absolute inset-x-3 bottom-3 rounded-2xl bg-[#0C0C0D] p-4 sm:inset-x-4 sm:bottom-4 sm:rounded-3xl sm:p-5">
                       <h3 className="fn-display text-sm font-semibold tracking-[-0.02em] sm:text-lg">{f.title}</h3>
@@ -917,7 +917,7 @@ export default function FixNearLanding() {
 
         {/* 5. STATS */}
         <Panel index={4} progress={scrollYProgress}>
-          <div className="relative z-10 mx-auto flex h-full max-w-[90rem] flex-col justify-center px-5 pb-[14dvh] pt-20 sm:px-8">
+          <div className="relative z-10 mx-auto flex h-full max-w-360 flex-col justify-center px-5 pb-[14dvh] pt-20 sm:px-8">
             <Reveal>
               <p className={`${eyebrow} text-[#52525B]`}>By the numbers</p>
             </Reveal>
@@ -932,7 +932,7 @@ export default function FixNearLanding() {
                   key={s.label}
                   delay={i * 0.1}
                   y={30}
-                  className="border-b border-r border-black/15 p-5 transition-colors hover:bg-black/[0.04] sm:p-8"
+                  className="border-b border-r border-black/15 p-5 transition-colors hover:bg-black/4 sm:p-8"
                 >
                   <p className="fn-display text-[min(14vw,10dvh)] font-semibold leading-none tracking-[-0.04em]">
                     <CountUp to={s.value} suffix={s.suffix} display={s.display} enabled={s.count} />
@@ -957,7 +957,7 @@ export default function FixNearLanding() {
         {/* 6. TESTIMONIALS */}
         <Panel index={5} progress={scrollYProgress}>
           <div className="relative z-10 flex h-full flex-col justify-center pb-6 pt-20">
-            <div className="mx-auto w-full max-w-[90rem] px-5 sm:px-8">
+            <div className="mx-auto w-full max-w-360 px-5 sm:px-8">
               <Reveal>
                 <p className={`${eyebrow} text-[#52525B]`}>Community voices</p>
               </Reveal>
@@ -971,7 +971,7 @@ export default function FixNearLanding() {
               {[...QUOTES, ...QUOTES].map((q, i) => (
                 <figure
                   key={i}
-                  className="mr-5 flex h-[min(46dvh,22rem)] w-[min(80vw,26rem)] shrink-0 flex-col justify-between whitespace-normal rounded-[2rem] bg-[#E8E7E3] p-7"
+                  className="mr-5 flex h-[min(46dvh,22rem)] w-[min(80vw,26rem)] shrink-0 flex-col justify-between whitespace-normal rounded-4xl bg-[#E8E7E3] p-7"
                 >
                   <div>
                     <span className="fn-display block text-6xl font-semibold leading-none text-zinc-400">“</span>
@@ -986,7 +986,7 @@ export default function FixNearLanding() {
 
         {/* 7. FOOTER */}
         <Panel index={6} progress={scrollYProgress}>
-          <div className="relative z-10 mx-auto flex h-full max-w-[90rem] flex-col justify-between px-5 pb-5 pt-20 text-white sm:px-8">
+          <div className="relative z-10 mx-auto flex h-full max-w-360 flex-col justify-between px-5 pb-5 pt-20 text-white sm:px-8">
             <div className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
               <div>
                 <h2 className="fn-display text-[min(12vw,8dvh)] font-semibold leading-[0.98] tracking-[-0.04em] sm:text-[min(7vw,12dvh)]">
@@ -1113,7 +1113,7 @@ function HeroBody({ loaded, onCommunity }: { loaded: boolean; onCommunity: () =>
       <div aria-hidden className="absolute inset-0 bg-[#0C0C0D]/55" />
 
       <div className="relative z-10 flex h-full flex-col justify-end">
-        <div className="mx-auto w-full max-w-[90rem] px-5 pb-5 pt-24 sm:px-8">
+        <div className="mx-auto w-full max-w-360 px-5 pb-5 pt-24 sm:px-8">
           <h1 className="fn-display text-[min(11vw,8dvh)] font-semibold uppercase leading-[0.94] tracking-[-0.04em] text-white sm:text-[min(6.8vw,11dvh)]">
             {HERO_LINES.map((l, i) => (
               <WordReveal
