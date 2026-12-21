@@ -1,13 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import {
-  markResolvedAction,
-  toggleConfirmAction,
-  toggleUpvoteAction,
-} from "@/app/actions/reports";
 import {
   ArrowUpRight,
   BadgeCheck,
@@ -166,6 +161,8 @@ function ActionButton({
   );
 }
 
+const INTERACTION_DEBOUNCE_MS = 500;
+
 export function PostCard({ post, expanded = false }: { post: CivicPost; expanded?: boolean }) {
   const router = useRouter();
   const reduceMotion = useReducedMotion();
@@ -175,8 +172,28 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
   const [upvoteCount, setUpvoteCount] = useState(post.upvotes);
   const [confirmCount, setConfirmCount] = useState(post.confirms);
   const [pinned, setPinned] = useState(post.verified);
-  const [busy, setBusy] = useState<"upvote" | "confirm" | "resolve" | null>(null);
+  const [isCritical, setIsCritical] = useState(post.isCritical);
   const [actionError, setActionError] = useState("");
+
+  const upvoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resolveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const serverUpvoteRef = useRef({ active: post.viewerUpvoted, count: post.upvotes, isCritical: post.isCritical });
+  const serverConfirmRef = useRef({
+    active: post.viewerConfirmed,
+    count: post.confirms,
+    verified: post.verified,
+    status: post.status,
+  });
+
+  useEffect(() => {
+    return () => {
+      if (upvoteTimerRef.current) clearTimeout(upvoteTimerRef.current);
+      if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+      if (resolveTimerRef.current) clearTimeout(resolveTimerRef.current);
+    };
+  }, []);
 
   const fixed = status === "resolved";
   const directionsUrl = `https://www.google.com/maps/search/?api=1&query=${post.location.lat},${post.location.lng}`;
@@ -185,71 +202,185 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
     if (!expanded) router.push(`/post/${post.id}`);
   }
 
-  async function handleUpvote() {
-    if (busy) return;
-    const previous = { active: upvoted, count: upvoteCount };
+  function handleUpvote() {
     const nextActive = !upvoted;
+    const baseCount = serverUpvoteRef.current.count + (nextActive === serverUpvoteRef.current.active ? 0 : nextActive ? 1 : -1);
+    const optimisticCount = Math.max(0, baseCount);
+
     setUpvoted(nextActive);
-    setUpvoteCount(upvoteCount + (nextActive ? 1 : -1));
+    setUpvoteCount(optimisticCount);
     setActionError("");
-    setBusy("upvote");
 
-    const result = await toggleUpvoteAction(post.id);
-    setBusy(null);
+    if (upvoteTimerRef.current) clearTimeout(upvoteTimerRef.current);
+    upvoteTimerRef.current = setTimeout(async () => {
+      if (nextActive === serverUpvoteRef.current.active) {
+        return;
+      }
 
-    if (!result.ok) {
-      setUpvoted(previous.active);
-      setUpvoteCount(previous.count);
-      setActionError(result.message);
-      return;
-    }
-    if (typeof result.active === "boolean") setUpvoted(result.active);
-    if (typeof result.count === "number") setUpvoteCount(result.count);
-    router.refresh();
+      try {
+        const response = await fetch("/api/interactions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            reportId: post.id,
+            action: "upvote",
+            desiredActive: nextActive,
+          }),
+        });
+        const result = (await response.json()) as {
+          ok?: boolean;
+          active?: boolean;
+          count?: number;
+          isCritical?: boolean;
+          message?: string;
+        };
+
+        if (!response.ok || !result.ok) {
+          setUpvoted(serverUpvoteRef.current.active);
+          setUpvoteCount(serverUpvoteRef.current.count);
+          setIsCritical(serverUpvoteRef.current.isCritical);
+          setActionError(result.message || "Your upvote could not be saved.");
+          return;
+        }
+
+        const committedActive = typeof result.active === "boolean" ? result.active : nextActive;
+        const committedCount = typeof result.count === "number" ? result.count : optimisticCount;
+        const committedCritical =
+          typeof result.isCritical === "boolean"
+            ? result.isCritical
+            : committedCount > 10 || serverUpvoteRef.current.isCritical;
+
+        serverUpvoteRef.current = {
+          active: committedActive,
+          count: committedCount,
+          isCritical: committedCritical,
+        };
+        setUpvoted(committedActive);
+        setUpvoteCount(committedCount);
+        setIsCritical(committedCritical);
+      } catch {
+        setUpvoted(serverUpvoteRef.current.active);
+        setUpvoteCount(serverUpvoteRef.current.count);
+        setIsCritical(serverUpvoteRef.current.isCritical);
+        setActionError("Network error. Your upvote was rolled back.");
+      }
+    }, INTERACTION_DEBOUNCE_MS);
   }
 
-  async function handleConfirm() {
-    if (busy) return;
-    const previous = { active: confirmed, count: confirmCount, verified: pinned, status };
+  function handleConfirm() {
     const nextActive = !confirmed;
+    const baseCount = serverConfirmRef.current.count + (nextActive === serverConfirmRef.current.active ? 0 : nextActive ? 1 : -1);
+    const optimisticCount = Math.max(0, baseCount);
+
     setConfirmed(nextActive);
-    setConfirmCount(confirmCount + (nextActive ? 1 : -1));
+    setConfirmCount(optimisticCount);
     setActionError("");
-    setBusy("confirm");
 
-    const result = await toggleConfirmAction(post.id);
-    setBusy(null);
+    if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+    confirmTimerRef.current = setTimeout(async () => {
+      if (nextActive === serverConfirmRef.current.active) {
+        return;
+      }
 
-    if (!result.ok) {
-      setConfirmed(previous.active);
-      setConfirmCount(previous.count);
-      setPinned(previous.verified);
-      setStatus(previous.status);
-      setActionError(result.message);
-      return;
-    }
-    if (typeof result.active === "boolean") setConfirmed(result.active);
-    if (typeof result.count === "number") setConfirmCount(result.count);
-    if (typeof result.verified === "boolean") setPinned(result.verified);
-    if (result.status) setStatus(result.status as PostStatus);
-    router.refresh();
+      try {
+        const response = await fetch("/api/interactions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            reportId: post.id,
+            action: "confirm",
+            desiredActive: nextActive,
+          }),
+        });
+        const result = (await response.json()) as {
+          ok?: boolean;
+          active?: boolean;
+          count?: number;
+          verified?: boolean;
+          status?: PostStatus;
+          message?: string;
+        };
+
+        if (!response.ok || !result.ok) {
+          setConfirmed(serverConfirmRef.current.active);
+          setConfirmCount(serverConfirmRef.current.count);
+          setPinned(serverConfirmRef.current.verified);
+          setStatus(serverConfirmRef.current.status);
+          setActionError(result.message || "Your confirmation could not be saved.");
+          return;
+        }
+
+        const committedActive = typeof result.active === "boolean" ? result.active : nextActive;
+        const committedCount = typeof result.count === "number" ? result.count : optimisticCount;
+        const committedVerified =
+          typeof result.verified === "boolean" ? result.verified : serverConfirmRef.current.verified;
+        const committedStatus = result.status ?? serverConfirmRef.current.status;
+
+        serverConfirmRef.current = {
+          active: committedActive,
+          count: committedCount,
+          verified: committedVerified,
+          status: committedStatus,
+        };
+        setConfirmed(committedActive);
+        setConfirmCount(committedCount);
+        setPinned(committedVerified);
+        setStatus(committedStatus);
+      } catch {
+        setConfirmed(serverConfirmRef.current.active);
+        setConfirmCount(serverConfirmRef.current.count);
+        setPinned(serverConfirmRef.current.verified);
+        setStatus(serverConfirmRef.current.status);
+        setActionError("Network error. Your confirmation was rolled back.");
+      }
+    }, INTERACTION_DEBOUNCE_MS);
   }
 
-  async function handleResolve() {
-    if (busy || fixed) return;
-    setActionError("");
-    setBusy("resolve");
-
-    const result = await markResolvedAction(post.id);
-    setBusy(null);
-
-    if (!result.ok) {
-      setActionError(result.message);
-      return;
-    }
+  function handleResolve() {
+    if (fixed) return;
+    const previous = { status, verified: pinned };
     setStatus("resolved");
     setPinned(true);
-    router.refresh();
+    setActionError("");
+
+    if (resolveTimerRef.current) clearTimeout(resolveTimerRef.current);
+    resolveTimerRef.current = setTimeout(async () => {
+      try {
+        const response = await fetch("/api/interactions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            reportId: post.id,
+            action: "resolve",
+          }),
+        });
+        const result = (await response.json()) as {
+          ok?: boolean;
+          status?: PostStatus;
+          message?: string;
+        };
+
+        if (!response.ok || !result.ok) {
+          setStatus(previous.status);
+          setPinned(previous.verified);
+          setActionError(result.message || "This report could not be marked fixed.");
+          return;
+        }
+
+        const committedStatus = result.status ?? "resolved";
+        serverConfirmRef.current = {
+          ...serverConfirmRef.current,
+          verified: true,
+          status: committedStatus,
+        };
+        setStatus(committedStatus);
+        setPinned(true);
+      } catch {
+        setStatus(previous.status);
+        setPinned(previous.verified);
+        setActionError("Network error. Status was rolled back.");
+      }
+    }, INTERACTION_DEBOUNCE_MS);
   }
 
   return (
@@ -287,6 +418,12 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:justify-end">
+          {isCritical && !fixed ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-red-900/15 bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white">
+              Critical{post.criticalityScore > 0 ? ` · ${post.criticalityScore}` : ""}
+            </span>
+          ) : null}
+
           {post.urgent && !fixed ? (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-red-900/10 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-[#DC2626]">
               <span className="relative flex h-1.5 w-1.5">
@@ -406,7 +543,7 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
 
       {/* actions */}
       <div className="mt-3.5 flex flex-wrap items-center gap-2">
-        <ActionButton onClick={() => void handleUpvote()} disabled={busy !== null} active={upvoted} pressed={upvoted}>
+        <ActionButton onClick={handleUpvote} active={upvoted} pressed={upvoted}>
           <motion.span
             key={String(upvoted)}
             initial={upvoted ? { scale: 0.5, rotate: -25 } : false}
@@ -419,14 +556,14 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
           Upvote <RollingNumber value={upvoteCount} />
         </ActionButton>
 
-        <ActionButton onClick={() => void handleConfirm()} disabled={busy !== null} active={confirmed} pressed={confirmed}>
+        <ActionButton onClick={handleConfirm} active={confirmed} pressed={confirmed}>
           <ShieldCheck className="h-3.5 w-3.5" />
           Seen it <RollingNumber value={confirmCount} />
         </ActionButton>
 
         <ActionButton
-          onClick={() => void handleResolve()}
-          disabled={fixed || busy !== null}
+          onClick={handleResolve}
+          disabled={fixed}
           active={fixed}
           hoverAccent
         >

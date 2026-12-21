@@ -9,9 +9,14 @@ import {
   isUuid,
   SCHEMA_SETUP_MESSAGE,
 } from "@/lib/data/reports";
-import { POST_CATEGORIES } from "@/lib/data/posts";
+import {
+  authorFromProfile,
+  POST_CATEGORIES,
+  type ReportComment,
+} from "@/lib/data/posts";
 
-const MAX_PHOTOS = 4;
+const MIN_PHOTOS = 1;
+const MAX_PHOTOS = 2;
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 
 const reportSchema = z.object({
@@ -50,7 +55,14 @@ export type ReportFormResult =
     };
 
 export type ActionState =
-  | { ok: true; active?: boolean; count?: number; verified?: boolean; status?: string }
+  | {
+      ok: true;
+      active?: boolean;
+      count?: number;
+      verified?: boolean;
+      status?: string;
+      comment?: ReportComment;
+    }
   | { ok: false; message: string };
 
 function formText(formData: FormData, key: string) {
@@ -128,6 +140,14 @@ export async function createReportAction(
   const incomingPhotos = formData
     .getAll("photos")
     .filter((item): item is File => item instanceof File && item.size > 0);
+
+  if (incomingPhotos.length < MIN_PHOTOS) {
+    return {
+      ok: false,
+      message: "Capture at least 1 live photo using your camera.",
+      fieldErrors: { photos: "Capture at least 1 live photo using your camera." },
+    };
+  }
 
   if (incomingPhotos.length > MAX_PHOTOS) {
     return {
@@ -237,6 +257,12 @@ export async function createReportAction(
     }
   }
 
+  // Enqueue AI evaluation asynchronously without blocking report creation.
+  await supabase.from("ai_eval_queue").insert({
+    report_id: created.id,
+    status: "pending",
+  });
+
   revalidateReportViews(created.id);
   return { ok: true, reportId: created.id, title: parsed.data.title };
 }
@@ -345,19 +371,40 @@ export async function addCommentAction(
   }
 
   const supabase = await createClient();
-  const { error } = await supabase.from("report_comments").insert({
-    report_id: reportId,
-    author_id: account.id,
-    body: parsed.data,
-  });
+  const { data: inserted, error } = await supabase
+    .from("report_comments")
+    .insert({
+      report_id: reportId,
+      author_id: account.id,
+      body: parsed.data,
+    })
+    .select("id, body, created_at")
+    .single();
 
-  if (error) {
+  if (error || !inserted) {
     return {
       ok: false,
-      message: friendlyError(error, "Your comment could not be posted."),
+      message: friendlyError(error ?? {}, "Your comment could not be posted."),
     };
   }
 
-  revalidateReportViews(reportId);
-  return { ok: true };
+  const { data: profile } = await supabase
+    .from("public_profiles")
+    .select("full_name, username")
+    .eq("id", account.id)
+    .maybeSingle();
+
+  const comment: ReportComment = {
+    id: inserted.id,
+    body: inserted.body,
+    createdAt: inserted.created_at,
+    timeAgo: "just now",
+    author: authorFromProfile(
+      profile ?? { full_name: account.fullName, username: null },
+      account.id,
+      account.email,
+    ),
+  };
+
+  return { ok: true, comment };
 }

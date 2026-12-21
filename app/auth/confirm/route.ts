@@ -1,6 +1,7 @@
 import type { EmailOtpType } from "@supabase/supabase-js";
 import { redirect } from "next/navigation";
 import { safeNextPath } from "@/lib/auth/paths";
+import { ensureProfileRole } from "@/lib/auth/profile";
 import { createClient } from "@/utils/server";
 
 const otpTypes = new Set<EmailOtpType>([
@@ -29,13 +30,17 @@ export async function GET(request: Request) {
   }
 
   const supabase = await createClient();
-  const { error } = await supabase.auth.verifyOtp({
+  const { data, error } = await supabase.auth.verifyOtp({
     type: type as EmailOtpType,
     token_hash: tokenHash,
   });
 
   if (error) {
     redirect("/login?error=That%20confirmation%20link%20is%20invalid%20or%20expired.");
+  }
+
+  if (data.user) {
+    await ensureProfileRole(data.user);
   }
 
   redirect(next);

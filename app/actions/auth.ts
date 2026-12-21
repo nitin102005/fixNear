@@ -161,12 +161,16 @@ export async function signIn(_state: AuthFormState, formData: FormData): Promise
   if (!parsed.success) return zodFieldErrors(parsed.error);
 
   const supabase = await createClient();
-  const { error } = await supabase.auth.signInWithPassword({
+  const { data, error } = await supabase.auth.signInWithPassword({
     email: parsed.data.email,
     password: parsed.data.password,
   });
 
   if (error) return authFailure(error);
+
+  if (data.user) {
+    await ensureProfileRole(data.user);
+  }
 
   revalidatePath("/", "layout");
   redirect(safeNextPath(formData.get("next")));

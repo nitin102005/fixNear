@@ -45,6 +45,9 @@ export type CivicPost = {
   upvotes: number;
   confirms: number;
   comments: number;
+  isCritical: boolean;
+  criticalityScore: number;
+  escalatedAt: string | null;
   viewerUpvoted: boolean;
   viewerConfirmed: boolean;
   resolvedAt: string | null;

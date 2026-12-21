@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { CheckCircle2, ImagePlus, MapPin, Send, X } from "lucide-react";
+import imageCompression from "browser-image-compression";
+import { Camera, CheckCircle2, MapPin, Send, VideoOff, X } from "lucide-react";
 import { createReportAction, type ReportFormResult } from "@/app/actions/reports";
 import { LocationPickerMap, type PickedCoordinates } from "@/components/map/location-picker";
 import {
@@ -18,11 +19,21 @@ import {
 } from "@/lib/data/location-storage";
 import { POST_CATEGORIES, type PostCategory } from "@/lib/data/posts";
 
-const MAX_PHOTOS = 4;
+const MIN_PHOTOS = 1;
+const MAX_PHOTOS = 2;
+
+const COMPRESSION_OPTIONS = {
+  maxSizeMB: 0.25,
+  maxWidthOrHeight: 1280,
+  useWebWorker: true,
+  fileType: "image/webp" as const,
+  initialQuality: 0.75,
+};
 
 type SelectedPhoto = {
   file: File;
   url: string;
+  sizeKb: number;
 };
 
 type ReportCoordinates = {
@@ -42,6 +53,9 @@ function NameFieldError({ message }: { message?: string }) {
 export function ReportForm() {
   const [photos, setPhotos] = useState<SelectedPhoto[]>([]);
   const [photoError, setPhotoError] = useState("");
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [cameraStarting, setCameraStarting] = useState(false);
+  const [compressing, setCompressing] = useState(false);
   const [formError, setFormError] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
@@ -56,7 +70,22 @@ export function ReportForm() {
     source: "manual",
   });
   const [formKey, setFormKey] = useState(0);
+
   const formRef = useRef<HTMLFormElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const stopCamera = useCallback(() => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraOpen(false);
+    setCameraStarting(false);
+  }, []);
 
   useEffect(() => {
     const stored = readStoredLocation();
@@ -73,6 +102,21 @@ export function ReportForm() {
       /* eslint-enable react-hooks/set-state-in-effect */
     }
   }, []);
+
+  useEffect(() => {
+    return () => {
+      stopCamera();
+    };
+  }, [stopCamera]);
+
+  useEffect(() => {
+    if (cameraOpen && videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      void videoRef.current.play().catch(() => {
+        // Autoplay may be blocked in rare browsers until user interaction.
+      });
+    }
+  }, [cameraOpen]);
 
   const cityOptions = citiesForState(stateName);
 
@@ -99,27 +143,85 @@ export function ReportForm() {
     }
   }
 
-  function handlePhotos(files: FileList | null) {
-    if (!files?.length) return;
-    const incoming = Array.from(files);
-    const images = incoming.filter((file) => file.type.startsWith("image/"));
-
-    if (images.length !== incoming.length) {
-      setPhotoError("Only image files can be added as photos.");
-    } else if (photos.length + images.length > MAX_PHOTOS) {
-      setPhotoError(`You can add up to ${MAX_PHOTOS} photos.`);
-    } else if (images.some((file) => file.size > 5 * 1024 * 1024)) {
-      setPhotoError("Each photo must be 5 MB or smaller.");
-    } else {
-      setPhotoError("");
+  async function startCamera() {
+    if (photos.length >= MAX_PHOTOS || cameraStarting || cameraOpen) return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setPhotoError("Live camera capture is not supported in this browser.");
+      return;
     }
 
-    const remaining = Math.max(0, MAX_PHOTOS - photos.length);
-    const next = images.slice(0, remaining).map((file) => ({
-      file,
-      url: URL.createObjectURL(file),
-    }));
-    if (next.length) setPhotos((current) => [...current, ...next].slice(0, MAX_PHOTOS));
+    setPhotoError("");
+    setCameraStarting(true);
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: "environment" },
+          width: { ideal: 1280 },
+          height: { ideal: 960 },
+        },
+        audio: false,
+      });
+      streamRef.current = stream;
+      setCameraOpen(true);
+    } catch {
+      setPhotoError("Camera permission denied or unavailable. Enable camera access to capture live proof.");
+    } finally {
+      setCameraStarting(false);
+    }
+  }
+
+  async function captureFrame() {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight || compressing) return;
+    if (photos.length >= MAX_PHOTOS) return;
+
+    setPhotoError("");
+    setCompressing(true);
+
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const context = canvas.getContext("2d");
+      if (!context) {
+        throw new Error("Could not initialize camera canvas.");
+      }
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, "image/jpeg", 0.92),
+      );
+      if (!blob) {
+        throw new Error("Failed to capture photo frame.");
+      }
+
+      const rawFile = new File([blob], `fixnear-${Date.now()}.jpg`, {
+        type: "image/jpeg",
+      });
+
+      const compressedBlob = await imageCompression(rawFile, COMPRESSION_OPTIONS);
+      const compressedFile = new File(
+        [compressedBlob],
+        `fixnear-${Date.now()}.webp`,
+        { type: "image/webp" },
+      );
+
+      const url = URL.createObjectURL(compressedFile);
+      const sizeKb = Math.max(1, Math.round(compressedFile.size / 1024));
+
+      setPhotos((current) => {
+        const next = [...current, { file: compressedFile, url, sizeKb }].slice(0, MAX_PHOTOS);
+        if (next.length >= MAX_PHOTOS) {
+          stopCamera();
+        }
+        return next;
+      });
+    } catch {
+      setPhotoError("Could not capture and compress the photo. Please try again.");
+    } finally {
+      setCompressing(false);
+    }
   }
 
   function removePhoto(url: string) {
@@ -129,6 +231,7 @@ export function ReportForm() {
   }
 
   function resetForm() {
+    stopCamera();
     photos.forEach((photo) => URL.revokeObjectURL(photo.url));
     setPhotos([]);
     setPhotoError("");
@@ -142,20 +245,29 @@ export function ReportForm() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || compressing) return;
+
+    if (photos.length < MIN_PHOTOS) {
+      setPhotoError("Capture at least 1 live photo using your camera.");
+      setFormError("A live camera photo is required before submitting.");
+      return;
+    }
+
+    stopCamera();
     setFormError("");
     setFieldErrors({});
     setSubmitting(true);
 
+    const rawForm = new FormData(event.currentTarget);
     const formData = new FormData();
     formData.set("title", title);
     formData.set("category", category);
-    formData.set("description", String(new FormData(event.currentTarget).get("description") ?? ""));
-    formData.set("urgent", new FormData(event.currentTarget).get("urgent") === "on" ? "true" : "false");
+    formData.set("description", String(rawForm.get("description") ?? ""));
+    formData.set("urgent", rawForm.get("urgent") === "on" ? "true" : "false");
     formData.set("state", stateName);
     formData.set("city", cityName);
-    formData.set("area", String(new FormData(event.currentTarget).get("area") ?? ""));
-    formData.set("locationName", String(new FormData(event.currentTarget).get("locationName") ?? ""));
+    formData.set("area", String(rawForm.get("area") ?? ""));
+    formData.set("locationName", String(rawForm.get("locationName") ?? ""));
     formData.set("latitude", String(coordinates.lat));
     formData.set("longitude", String(coordinates.lng));
     photos.forEach((photo) => formData.append("photos", photo.file, photo.file.name));
@@ -184,8 +296,8 @@ export function ReportForm() {
           Report sent for verification
         </h2>
         <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-600">
-          “{submitted.title}” is now visible to neighbours for confirmation. We will notify you
-          when its status changes.
+          “{submitted.title}” is now visible to neighbours for confirmation and queued for AI
+          severity review.
         </p>
         <div className="mt-6 flex flex-col items-center justify-center gap-2 sm:flex-row">
           <button
@@ -368,21 +480,61 @@ export function ReportForm() {
       </div>
 
       <div className="flex flex-col gap-2 text-sm font-medium text-slate-700">
-        <span>Photos</span>
-        <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-6 text-center text-sm text-slate-500 transition-colors hover:border-emerald-400 hover:bg-emerald-50/40">
-          <ImagePlus className="h-5 w-5 text-[#059669]" />
-          <span>Tap to add up to 4 photos</span>
-          <input
-            type="file"
-            accept="image/*"
-            multiple
-            className="sr-only"
-            onChange={(event) => {
-              handlePhotos(event.target.files);
-              event.target.value = "";
-            }}
-          />
-        </label>
+        <div className="flex items-center justify-between">
+          <span>Live camera proof (1 required, 2 max)</span>
+          <span className="text-xs font-normal text-slate-500">
+            {photos.length}/{MAX_PHOTOS} captured · WebP ≤ 250KB
+          </span>
+        </div>
+
+        {!cameraOpen && photos.length < MAX_PHOTOS ? (
+          <button
+            type="button"
+            onClick={() => void startCamera()}
+            disabled={cameraStarting}
+            className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-6 text-center text-sm text-slate-600 transition-colors hover:border-emerald-400 hover:bg-emerald-50/40 disabled:opacity-60"
+          >
+            <Camera className="h-5 w-5 text-[#059669]" />
+            <span>
+              {cameraStarting
+                ? "Opening camera…"
+                : photos.length === 0
+                  ? "Open live camera (gallery uploads disabled)"
+                  : "Capture optional 2nd photo"}
+            </span>
+          </button>
+        ) : null}
+
+        {cameraOpen ? (
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-950">
+            <video
+              ref={videoRef}
+              autoPlay
+              playsInline
+              muted
+              className="aspect-[4/3] w-full object-cover"
+            />
+            <div className="flex items-center justify-between gap-2 bg-slate-900 px-3 py-2.5">
+              <button
+                type="button"
+                onClick={stopCamera}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-white/20 px-3.5 text-xs font-semibold text-white hover:bg-white/10"
+              >
+                <VideoOff className="h-3.5 w-3.5" />
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => void captureFrame()}
+                disabled={compressing || photos.length >= MAX_PHOTOS}
+                className="inline-flex h-9 items-center gap-1.5 rounded-full bg-[#059669] px-4 text-xs font-semibold text-white hover:bg-emerald-600 disabled:opacity-60"
+              >
+                <Camera className="h-3.5 w-3.5" />
+                {compressing ? "Compressing…" : "Capture photo"}
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {photoError || fieldErrors.photos ? (
           <p role="alert" className="text-xs font-medium text-[#DC2626]">
@@ -391,14 +543,17 @@ export function ReportForm() {
         ) : null}
 
         {photos.length ? (
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2">
             {photos.map((photo, index) => (
               <div
                 key={photo.url}
-                className="relative aspect-square overflow-hidden rounded-2xl border border-slate-200 bg-cover bg-center"
+                className="relative aspect-[4/3] overflow-hidden rounded-2xl border border-slate-200 bg-cover bg-center"
                 style={{ backgroundImage: `url("${photo.url}")` }}
               >
-                <span className="sr-only">Selected photo {index + 1}</span>
+                <span className="sr-only">Captured photo {index + 1}</span>
+                <span className="absolute bottom-1.5 left-1.5 rounded-full bg-slate-900/75 px-2 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm">
+                  {photo.sizeKb} KB · WebP
+                </span>
                 <button
                   type="button"
                   onClick={() => removePhoto(photo.url)}
@@ -417,14 +572,14 @@ export function ReportForm() {
         <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#059669]" />
         <span>
           The report will be pinned at {formatCoordinates(coordinates.lat, coordinates.lng)} in{" "}
-          {cityName}, {stateName}. The exact pin is stored with the report so neighbours and
-          crews can find the spot.
+          {cityName}, {stateName}. Only live camera photos are accepted to prevent stale or fake
+          reports.
         </span>
       </div>
 
       <button
         type="submit"
-        disabled={submitting}
+        disabled={submitting || compressing || photos.length < MIN_PHOTOS}
         className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-[#1E293B] px-6 text-sm font-semibold text-white transition-colors hover:bg-slate-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-slate-900/20 disabled:opacity-70"
       >
         <Send className="h-4 w-4" />
