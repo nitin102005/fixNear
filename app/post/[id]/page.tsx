@@ -143,11 +143,21 @@ async function PostDetailScreen({ params }: { params: Promise<{ id: string }> })
             <h2 className="text-base font-semibold tracking-tight text-slate-900">
               Verification timeline
             </h2>
-            {post.verified ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#059669]">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Community verified
-              </span>
+            {post.verified || post.isFixed ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {post.verified ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#059669]">
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    Community verified
+                  </span>
+                ) : null}
+                {post.isFixed ? (
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-[#0C0C0D] px-2.5 py-1 text-[11px] font-semibold text-white">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Fixed by community
+                  </span>
+                ) : null}
+              </div>
             ) : null}
           </div>
           {timeline.length ? (
@@ -176,8 +186,8 @@ async function PostDetailScreen({ params }: { params: Promise<{ id: string }> })
             </ol>
           ) : (
             <p className="mt-4 text-sm leading-6 text-slate-600">
-              No timeline updates yet. {post.confirms} neighbours have marked this as seen and{" "}
-              {post.upvotes} upvoted it.
+              No timeline updates yet. {post.confirms} neighbours have marked this as seen,{" "}
+              {post.upvotes} upvoted it, and {post.fixedVotes} voted it as fixed.
             </p>
           )}
         </section>

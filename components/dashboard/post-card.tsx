@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
@@ -8,13 +9,22 @@ import {
   BadgeCheck,
   CheckCircle2,
   Clock,
+  LoaderCircle,
   MessageCircle,
   Navigation,
   ShieldCheck,
+  Sparkles,
   ThumbsUp,
+  Trash2,
   Wrench,
+  X,
 } from "lucide-react";
-import { STATUS_LABELS, type CivicPost, type PostStatus } from "@/lib/data/posts";
+import {
+  STATUS_LABELS,
+  type AiEvalStatus,
+  type CivicPost,
+  type PostStatus,
+} from "@/lib/data/posts";
 
 const EASE = [0.16, 1, 0.3, 1] as const;
 
@@ -27,6 +37,22 @@ const STATUS_STYLES: Record<PostStatus, string> = {
   verified: "border-emerald-900/10 bg-emerald-50 text-[#059669]",
   resolved: "border-transparent bg-[#059669] text-white",
   rejected: "border-red-900/10 bg-red-50 text-[#DC2626]",
+};
+
+const AI_STATUS_LABELS: Record<AiEvalStatus, string> = {
+  none: "AI review not started",
+  pending: "AI review queued",
+  processing: "AI review in progress",
+  done: "AI review complete",
+  failed: "AI review unavailable",
+};
+
+const AI_STATUS_STYLES: Record<AiEvalStatus, string> = {
+  none: "border-black/[0.06] bg-white text-zinc-600",
+  pending: "border-amber-900/10 bg-amber-50 text-amber-800",
+  processing: "border-sky-900/10 bg-sky-50 text-sky-700",
+  done: "border-emerald-900/10 bg-emerald-50 text-[#059669]",
+  failed: "border-rose-900/10 bg-rose-50 text-rose-700",
 };
 
 /** Number that rolls up/down when it changes. */
@@ -162,58 +188,262 @@ function ActionButton({
 }
 
 const INTERACTION_DEBOUNCE_MS = 500;
+const AI_POLL_INTERVAL_MS = 4000;
+const AI_POLL_MAX_ATTEMPTS = 30;
 
-export function PostCard({ post, expanded = false }: { post: CivicPost; expanded?: boolean }) {
+type TrustState = {
+  upvoted: boolean;
+  upvoteCount: number;
+  confirmed: boolean;
+  confirmCount: number;
+  fixedVote: boolean;
+  fixedVoteCount: number;
+  status: PostStatus;
+  verified: boolean;
+  isFixed: boolean;
+  isCritical: boolean;
+  criticalityScore: number;
+  realnessScore: number;
+  aiRealnessScore: number;
+  aiEvalStatus: AiEvalStatus;
+  aiEvalReason: string;
+};
+
+type StatusApiResponse = {
+  ok?: boolean;
+  realnessScore?: number;
+  aiRealnessScore?: number;
+  aiEvalStatus?: AiEvalStatus;
+  aiEvalReason?: string;
+  verified?: boolean;
+  status?: PostStatus;
+  fixedVotes?: number;
+  isFixed?: boolean;
+  isCritical?: boolean;
+  criticalityScore?: number;
+};
+
+function isCommunityVerified(upvotes: number, confirms: number) {
+  return upvotes > 10 && confirms > 10;
+}
+
+export function PostCard({
+  post,
+  expanded = false,
+  onDeleted,
+}: {
+  post: CivicPost;
+  expanded?: boolean;
+  onDeleted?: (id: string) => void;
+}) {
   const router = useRouter();
   const reduceMotion = useReducedMotion();
-  const [status, setStatus] = useState<PostStatus>(post.status);
-  const [upvoted, setUpvoted] = useState(post.viewerUpvoted);
-  const [confirmed, setConfirmed] = useState(post.viewerConfirmed);
-  const [upvoteCount, setUpvoteCount] = useState(post.upvotes);
-  const [confirmCount, setConfirmCount] = useState(post.confirms);
-  const [pinned, setPinned] = useState(post.verified);
-  const [isCritical, setIsCritical] = useState(post.isCritical);
-  const [actionError, setActionError] = useState("");
 
+  const initialTrust: TrustState = {
+    upvoted: post.viewerUpvoted,
+    upvoteCount: post.upvotes,
+    confirmed: post.viewerConfirmed,
+    confirmCount: post.confirms,
+    fixedVote: post.viewerFixed,
+    fixedVoteCount: post.fixedVotes,
+    status: post.status,
+    verified: post.verified,
+    isFixed: post.isFixed,
+    isCritical: post.isCritical,
+    criticalityScore: post.criticalityScore,
+    realnessScore: post.realnessScore,
+    aiRealnessScore: post.aiRealnessScore,
+    aiEvalStatus: post.aiEvalStatus,
+    aiEvalReason: post.aiEvalReason,
+  };
+
+  const [status, setStatus] = useState<PostStatus>(initialTrust.status);
+  const [upvoted, setUpvoted] = useState(initialTrust.upvoted);
+  const [confirmed, setConfirmed] = useState(initialTrust.confirmed);
+  const [fixedVote, setFixedVote] = useState(initialTrust.fixedVote);
+  const [upvoteCount, setUpvoteCount] = useState(initialTrust.upvoteCount);
+  const [confirmCount, setConfirmCount] = useState(initialTrust.confirmCount);
+  const [fixedVoteCount, setFixedVoteCount] = useState(initialTrust.fixedVoteCount);
+  const [verified, setVerified] = useState(initialTrust.verified);
+  const [isFixed, setIsFixed] = useState(initialTrust.isFixed);
+  const [isCritical, setIsCritical] = useState(initialTrust.isCritical);
+  const [criticalityScore, setCriticalityScore] = useState(initialTrust.criticalityScore);
+  const [realnessScore, setRealnessScore] = useState(initialTrust.realnessScore);
+  const [aiRealnessScore, setAiRealnessScore] = useState(initialTrust.aiRealnessScore);
+  const [aiEvalStatus, setAiEvalStatus] = useState<AiEvalStatus>(initialTrust.aiEvalStatus);
+  const [aiEvalReason, setAiEvalReason] = useState(initialTrust.aiEvalReason);
+  const [actionError, setActionError] = useState("");
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+
+  const serverRef = useRef<TrustState>(initialTrust);
   const upvoteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const confirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const resolveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fixedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const serverUpvoteRef = useRef({ active: post.viewerUpvoted, count: post.upvotes, isCritical: post.isCritical });
-  const serverConfirmRef = useRef({
-    active: post.viewerConfirmed,
-    count: post.confirms,
-    verified: post.verified,
-    status: post.status,
-  });
+  const applyTrust = useCallback((next: TrustState) => {
+    serverRef.current = next;
+    setStatus(next.status);
+    setUpvoted(next.upvoted);
+    setConfirmed(next.confirmed);
+    setFixedVote(next.fixedVote);
+    setUpvoteCount(next.upvoteCount);
+    setConfirmCount(next.confirmCount);
+    setFixedVoteCount(next.fixedVoteCount);
+    setVerified(next.verified);
+    setIsFixed(next.isFixed);
+    setIsCritical(next.isCritical);
+    setCriticalityScore(next.criticalityScore);
+    setRealnessScore(next.realnessScore);
+    setAiRealnessScore(next.aiRealnessScore);
+    setAiEvalStatus(next.aiEvalStatus);
+    setAiEvalReason(next.aiEvalReason);
+  }, []);
 
   useEffect(() => {
     return () => {
       if (upvoteTimerRef.current) clearTimeout(upvoteTimerRef.current);
       if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
-      if (resolveTimerRef.current) clearTimeout(resolveTimerRef.current);
+      if (fixedTimerRef.current) clearTimeout(fixedTimerRef.current);
     };
   }, []);
 
-  const fixed = status === "resolved";
+  // Refresh AI evaluation results while a report is queued or being reviewed.
+  const aiPending = aiEvalStatus === "pending" || aiEvalStatus === "processing";
+  useEffect(() => {
+    if (!aiPending) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let attempts = 0;
+
+    const poll = async () => {
+      attempts += 1;
+      try {
+        const response = await fetch(`/api/reports/${post.id}/status`, {
+          cache: "no-store",
+        });
+        if (response.ok) {
+          const result = (await response.json()) as StatusApiResponse;
+          if (!cancelled && result.ok) {
+            const current = serverRef.current;
+            const nextEvalStatus = result.aiEvalStatus ?? current.aiEvalStatus;
+            const nextVerified = typeof result.verified === "boolean" ? result.verified : current.verified;
+            const nextAiScore =
+              typeof result.aiRealnessScore === "number"
+                ? result.aiRealnessScore
+                : current.aiRealnessScore;
+            applyTrust({
+              ...current,
+              aiEvalStatus: nextEvalStatus,
+              aiEvalReason: result.aiEvalReason ?? current.aiEvalReason,
+              aiRealnessScore: nextAiScore,
+              verified: nextVerified,
+              realnessScore:
+                typeof result.realnessScore === "number"
+                  ? result.realnessScore
+                  : nextVerified
+                    ? 100
+                    : nextAiScore,
+              status: result.status ?? current.status,
+              isFixed: typeof result.isFixed === "boolean" ? result.isFixed : current.isFixed,
+              isCritical:
+                typeof result.isCritical === "boolean" ? result.isCritical : current.isCritical,
+              criticalityScore:
+                typeof result.criticalityScore === "number"
+                  ? result.criticalityScore
+                  : current.criticalityScore,
+            });
+          }
+        }
+      } catch {
+        // Background polling should fail quietly; the card remains usable.
+      }
+
+      if (
+        !cancelled &&
+        attempts < AI_POLL_MAX_ATTEMPTS &&
+        (serverRef.current.aiEvalStatus === "pending" ||
+          serverRef.current.aiEvalStatus === "processing")
+      ) {
+        timer = setTimeout(poll, AI_POLL_INTERVAL_MS);
+      }
+    };
+
+    timer = setTimeout(poll, 1500);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [post.id, aiPending, applyTrust]);
+
+  // Close the delete confirmation with Escape.
+  useEffect(() => {
+    if (!confirmingDelete) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !deleting) setConfirmingDelete(false);
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [confirmingDelete, deleting]);
+
+  const fixed = isFixed;
   const directionsUrl = `https://www.google.com/maps/search/?api=1&query=${post.location.lat},${post.location.lng}`;
 
   function openPost() {
     if (!expanded) router.push(`/post/${post.id}`);
   }
 
+  async function handleDelete() {
+    if (deleting) return;
+    setDeleting(true);
+    setDeleteError("");
+
+    try {
+      const response = await fetch(`/api/reports/${post.id}`, { method: "DELETE" });
+      let result: { ok?: boolean; message?: string } = {};
+      try {
+        result = (await response.json()) as { ok?: boolean; message?: string };
+      } catch {
+        // Non-JSON error response; fall back to the generic message below.
+      }
+
+      if (!response.ok || !result.ok) {
+        setDeleteError(result.message || "Your report could not be deleted. Try again.");
+        setDeleting(false);
+        return;
+      }
+
+      setDeleting(false);
+      setConfirmingDelete(false);
+      onDeleted?.(post.id);
+      if (expanded) {
+        router.push("/dashboard");
+      }
+      router.refresh();
+    } catch {
+      setDeleting(false);
+      setDeleteError("Network error. Your report was not deleted.");
+    }
+  }
+
   function handleUpvote() {
     const nextActive = !upvoted;
-    const baseCount = serverUpvoteRef.current.count + (nextActive === serverUpvoteRef.current.active ? 0 : nextActive ? 1 : -1);
+    const baseCount =
+      serverRef.current.upvoteCount +
+      (nextActive === serverRef.current.upvoted ? 0 : nextActive ? 1 : -1);
     const optimisticCount = Math.max(0, baseCount);
+    const optimisticVerified = isCommunityVerified(optimisticCount, confirmCount);
 
     setUpvoted(nextActive);
     setUpvoteCount(optimisticCount);
+    setVerified(optimisticVerified);
+    setRealnessScore(optimisticVerified ? 100 : aiRealnessScore);
     setActionError("");
 
     if (upvoteTimerRef.current) clearTimeout(upvoteTimerRef.current);
     upvoteTimerRef.current = setTimeout(async () => {
-      if (nextActive === serverUpvoteRef.current.active) {
+      if (nextActive === serverRef.current.upvoted) {
         return;
       }
 
@@ -232,36 +462,60 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
           active?: boolean;
           count?: number;
           isCritical?: boolean;
+          verified?: boolean;
+          status?: PostStatus;
+          realnessScore?: number;
+          aiRealnessScore?: number;
+          aiEvalStatus?: AiEvalStatus;
+          aiEvalReason?: string;
+          fixedVotes?: number;
+          isFixed?: boolean;
           message?: string;
         };
 
         if (!response.ok || !result.ok) {
-          setUpvoted(serverUpvoteRef.current.active);
-          setUpvoteCount(serverUpvoteRef.current.count);
-          setIsCritical(serverUpvoteRef.current.isCritical);
+          applyTrust(serverRef.current);
           setActionError(result.message || "Your upvote could not be saved.");
           return;
         }
 
+        const current = serverRef.current;
         const committedActive = typeof result.active === "boolean" ? result.active : nextActive;
         const committedCount = typeof result.count === "number" ? result.count : optimisticCount;
-        const committedCritical =
-          typeof result.isCritical === "boolean"
-            ? result.isCritical
-            : committedCount > 10 || serverUpvoteRef.current.isCritical;
+        const committedAiScore =
+          typeof result.aiRealnessScore === "number"
+            ? result.aiRealnessScore
+            : current.aiRealnessScore;
+        const committedVerified =
+          typeof result.verified === "boolean"
+            ? result.verified
+            : isCommunityVerified(committedCount, current.confirmCount);
 
-        serverUpvoteRef.current = {
-          active: committedActive,
-          count: committedCount,
-          isCritical: committedCritical,
-        };
-        setUpvoted(committedActive);
-        setUpvoteCount(committedCount);
-        setIsCritical(committedCritical);
+        applyTrust({
+          ...current,
+          upvoted: committedActive,
+          upvoteCount: committedCount,
+          isCritical:
+            typeof result.isCritical === "boolean"
+              ? result.isCritical
+              : committedCount > 10 || current.isCritical,
+          verified: committedVerified,
+          aiRealnessScore: committedAiScore,
+          realnessScore:
+            typeof result.realnessScore === "number"
+              ? result.realnessScore
+              : committedVerified
+                ? 100
+                : committedAiScore,
+          status: result.status ?? current.status,
+          fixedVoteCount:
+            typeof result.fixedVotes === "number" ? result.fixedVotes : current.fixedVoteCount,
+          isFixed: typeof result.isFixed === "boolean" ? result.isFixed : current.isFixed,
+          aiEvalStatus: result.aiEvalStatus ?? current.aiEvalStatus,
+          aiEvalReason: result.aiEvalReason ?? current.aiEvalReason,
+        });
       } catch {
-        setUpvoted(serverUpvoteRef.current.active);
-        setUpvoteCount(serverUpvoteRef.current.count);
-        setIsCritical(serverUpvoteRef.current.isCritical);
+        applyTrust(serverRef.current);
         setActionError("Network error. Your upvote was rolled back.");
       }
     }, INTERACTION_DEBOUNCE_MS);
@@ -269,16 +523,21 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
 
   function handleConfirm() {
     const nextActive = !confirmed;
-    const baseCount = serverConfirmRef.current.count + (nextActive === serverConfirmRef.current.active ? 0 : nextActive ? 1 : -1);
+    const baseCount =
+      serverRef.current.confirmCount +
+      (nextActive === serverRef.current.confirmed ? 0 : nextActive ? 1 : -1);
     const optimisticCount = Math.max(0, baseCount);
+    const optimisticVerified = isCommunityVerified(upvoteCount, optimisticCount);
 
     setConfirmed(nextActive);
     setConfirmCount(optimisticCount);
+    setVerified(optimisticVerified);
+    setRealnessScore(optimisticVerified ? 100 : aiRealnessScore);
     setActionError("");
 
     if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
     confirmTimerRef.current = setTimeout(async () => {
-      if (nextActive === serverConfirmRef.current.active) {
+      if (nextActive === serverRef.current.confirmed) {
         return;
       }
 
@@ -298,87 +557,141 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
           count?: number;
           verified?: boolean;
           status?: PostStatus;
+          realnessScore?: number;
+          aiRealnessScore?: number;
+          aiEvalStatus?: AiEvalStatus;
+          aiEvalReason?: string;
+          fixedVotes?: number;
+          isFixed?: boolean;
           message?: string;
         };
 
         if (!response.ok || !result.ok) {
-          setConfirmed(serverConfirmRef.current.active);
-          setConfirmCount(serverConfirmRef.current.count);
-          setPinned(serverConfirmRef.current.verified);
-          setStatus(serverConfirmRef.current.status);
+          applyTrust(serverRef.current);
           setActionError(result.message || "Your confirmation could not be saved.");
           return;
         }
 
+        const current = serverRef.current;
         const committedActive = typeof result.active === "boolean" ? result.active : nextActive;
         const committedCount = typeof result.count === "number" ? result.count : optimisticCount;
+        const committedAiScore =
+          typeof result.aiRealnessScore === "number"
+            ? result.aiRealnessScore
+            : current.aiRealnessScore;
         const committedVerified =
-          typeof result.verified === "boolean" ? result.verified : serverConfirmRef.current.verified;
-        const committedStatus = result.status ?? serverConfirmRef.current.status;
+          typeof result.verified === "boolean"
+            ? result.verified
+            : isCommunityVerified(current.upvoteCount, committedCount);
 
-        serverConfirmRef.current = {
-          active: committedActive,
-          count: committedCount,
+        applyTrust({
+          ...current,
+          confirmed: committedActive,
+          confirmCount: committedCount,
           verified: committedVerified,
-          status: committedStatus,
-        };
-        setConfirmed(committedActive);
-        setConfirmCount(committedCount);
-        setPinned(committedVerified);
-        setStatus(committedStatus);
+          aiRealnessScore: committedAiScore,
+          realnessScore:
+            typeof result.realnessScore === "number"
+              ? result.realnessScore
+              : committedVerified
+                ? 100
+                : committedAiScore,
+          status: result.status ?? current.status,
+          fixedVoteCount:
+            typeof result.fixedVotes === "number" ? result.fixedVotes : current.fixedVoteCount,
+          isFixed: typeof result.isFixed === "boolean" ? result.isFixed : current.isFixed,
+          aiEvalStatus: result.aiEvalStatus ?? current.aiEvalStatus,
+          aiEvalReason: result.aiEvalReason ?? current.aiEvalReason,
+        });
       } catch {
-        setConfirmed(serverConfirmRef.current.active);
-        setConfirmCount(serverConfirmRef.current.count);
-        setPinned(serverConfirmRef.current.verified);
-        setStatus(serverConfirmRef.current.status);
+        applyTrust(serverRef.current);
         setActionError("Network error. Your confirmation was rolled back.");
       }
     }, INTERACTION_DEBOUNCE_MS);
   }
 
-  function handleResolve() {
-    if (fixed) return;
-    const previous = { status, verified: pinned };
-    setStatus("resolved");
-    setPinned(true);
+  function handleFixedVote() {
+    if (serverRef.current.isFixed) return;
+    const nextActive = !fixedVote;
+    const baseCount =
+      serverRef.current.fixedVoteCount +
+      (nextActive === serverRef.current.fixedVote ? 0 : nextActive ? 1 : -1);
+    const optimisticCount = Math.max(0, baseCount);
+    const optimisticFixed = optimisticCount >= 10;
+
+    setFixedVote(nextActive);
+    setFixedVoteCount(optimisticCount);
+    if (optimisticFixed) {
+      setIsFixed(true);
+      setStatus("resolved");
+    }
     setActionError("");
 
-    if (resolveTimerRef.current) clearTimeout(resolveTimerRef.current);
-    resolveTimerRef.current = setTimeout(async () => {
+    if (fixedTimerRef.current) clearTimeout(fixedTimerRef.current);
+    fixedTimerRef.current = setTimeout(async () => {
+      if (nextActive === serverRef.current.fixedVote) {
+        return;
+      }
+
       try {
         const response = await fetch("/api/interactions", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             reportId: post.id,
-            action: "resolve",
+            action: "fixed",
+            desiredActive: nextActive,
           }),
         });
         const result = (await response.json()) as {
           ok?: boolean;
+          active?: boolean;
+          count?: number;
+          fixedVotes?: number;
+          isFixed?: boolean;
           status?: PostStatus;
+          verified?: boolean;
+          realnessScore?: number;
+          aiRealnessScore?: number;
+          aiEvalStatus?: AiEvalStatus;
+          aiEvalReason?: string;
           message?: string;
         };
 
         if (!response.ok || !result.ok) {
-          setStatus(previous.status);
-          setPinned(previous.verified);
-          setActionError(result.message || "This report could not be marked fixed.");
+          applyTrust(serverRef.current);
+          setActionError(result.message || "Your fixed vote could not be saved.");
           return;
         }
 
-        const committedStatus = result.status ?? "resolved";
-        serverConfirmRef.current = {
-          ...serverConfirmRef.current,
-          verified: true,
-          status: committedStatus,
-        };
-        setStatus(committedStatus);
-        setPinned(true);
+        const current = serverRef.current;
+        const committedActive = typeof result.active === "boolean" ? result.active : nextActive;
+        const committedCount =
+          typeof result.count === "number"
+            ? result.count
+            : typeof result.fixedVotes === "number"
+              ? result.fixedVotes
+              : optimisticCount;
+
+        applyTrust({
+          ...current,
+          fixedVote: committedActive,
+          fixedVoteCount: committedCount,
+          isFixed: typeof result.isFixed === "boolean" ? result.isFixed : committedCount >= 10,
+          status: result.status ?? (committedCount >= 10 ? "resolved" : current.status),
+          verified: typeof result.verified === "boolean" ? result.verified : current.verified,
+          realnessScore:
+            typeof result.realnessScore === "number" ? result.realnessScore : current.realnessScore,
+          aiRealnessScore:
+            typeof result.aiRealnessScore === "number"
+              ? result.aiRealnessScore
+              : current.aiRealnessScore,
+          aiEvalStatus: result.aiEvalStatus ?? current.aiEvalStatus,
+          aiEvalReason: result.aiEvalReason ?? current.aiEvalReason,
+        });
       } catch {
-        setStatus(previous.status);
-        setPinned(previous.verified);
-        setActionError("Network error. Status was rolled back.");
+        applyTrust(serverRef.current);
+        setActionError("Network error. Your fixed vote was rolled back.");
       }
     }, INTERACTION_DEBOUNCE_MS);
   }
@@ -420,7 +733,7 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
         <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:justify-end">
           {isCritical && !fixed ? (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-red-900/15 bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white">
-              Critical{post.criticalityScore > 0 ? ` · ${post.criticalityScore}` : ""}
+              Critical{criticalityScore > 0 ? ` · ${criticalityScore}` : ""}
             </span>
           ) : null}
 
@@ -442,6 +755,38 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
           ) : null}
 
           <AnimatePresence mode="wait" initial={false}>
+            {verified ? (
+              <motion.span
+                key="verified-badge"
+                initial={{ opacity: 0, scale: 0.85 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.85 }}
+                transition={{ duration: 0.25, ease: EASE }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-emerald-900/10 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#059669]"
+              >
+                <BadgeCheck className="h-3 w-3" />
+                Verified
+              </motion.span>
+            ) : null}
+          </AnimatePresence>
+
+          <AnimatePresence mode="wait" initial={false}>
+            {isFixed ? (
+              <motion.span
+                key="fixed-badge"
+                initial={{ opacity: 0, scale: 0.85 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.85 }}
+                transition={{ duration: 0.25, ease: EASE }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-black/10 bg-[#0C0C0D] px-2.5 py-1 text-[11px] font-semibold text-white"
+              >
+                <CheckCircle2 className="h-3 w-3" />
+                Fixed
+              </motion.span>
+            ) : null}
+          </AnimatePresence>
+
+          <AnimatePresence mode="wait" initial={false}>
             <motion.span
               key={status}
               initial={{ opacity: 0, scale: 0.85 }}
@@ -457,7 +802,7 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
               ) : (
                 <span className="h-1.5 w-1.5 rounded-full bg-current" />
               )}
-              {fixed ? "Resolved" : STATUS_LABELS[status]}
+              {status === "resolved" ? "Resolved" : STATUS_LABELS[status]}
             </motion.span>
           </AnimatePresence>
         </div>
@@ -489,12 +834,65 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
         <PostPhotoArea post={post} />
       </div>
 
+      {/* realness + AI review */}
+      <div className="mt-3.5 flex flex-wrap items-center gap-2 rounded-2xl border border-black/[0.06] bg-[#F8F7F5] px-3 py-2.5">
+        <span
+          className="inline-flex items-center gap-1.5 rounded-full border border-black/10 bg-[#0C0C0D] px-2.5 py-1 text-[11px] font-semibold tabular-nums text-white"
+          title="Server-calculated realness score. AI review helps flag mismatches; it is not an authenticity guarantee."
+        >
+          Realness {realnessScore}%
+        </span>
+
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${AI_STATUS_STYLES[aiEvalStatus]}`}
+        >
+          <Sparkles className="h-3 w-3" />
+          {AI_STATUS_LABELS[aiEvalStatus]}
+          {aiEvalStatus === "done" && aiRealnessScore > 0
+            ? ` · ${aiRealnessScore}% visual match`
+            : ""}
+        </span>
+
+        {verified ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-900/10 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-[#059669]">
+            <ShieldCheck className="h-3 w-3" />
+            100% community verified
+          </span>
+        ) : null}
+
+        {isFixed ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-black/10 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0C0C0D]">
+            <CheckCircle2 className="h-3 w-3 text-[#059669]" />
+            Fixed by community
+          </span>
+        ) : null}
+
+        {aiEvalReason ? (
+          <p
+            className={`w-full text-[11px] leading-5 text-zinc-600 ${
+              expanded ? "" : "line-clamp-2"
+            }`}
+            title={aiEvalReason}
+          >
+            <span className="font-semibold text-zinc-700">AI note:</span> {aiEvalReason}
+          </p>
+        ) : null}
+
+        {expanded ? (
+          <p className="w-full text-[11px] leading-5 text-zinc-500">
+            AI visual review helps flag mismatches and photos of screens, but it cannot guarantee
+            that a photo is authentic. Neighbours verify reports with more than 10 unique upvotes
+            and more than 10 unique &ldquo;Seen it&rdquo; confirmations.
+          </p>
+        ) : null}
+      </div>
+
       {/* location strip */}
       <div className="mt-3.5 flex flex-col gap-2.5 rounded-3xl bg-[#F4F3F0] px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 items-center gap-3 text-xs text-zinc-600">
           <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-[#059669]">
             <AnimatePresence mode="wait" initial={false}>
-              {pinned ? (
+              {verified ? (
                 <motion.span
                   key="pinned"
                   initial={{ scale: 0, rotate: -40 }}
@@ -562,19 +960,37 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
         </ActionButton>
 
         <ActionButton
-          onClick={handleResolve}
+          onClick={handleFixedVote}
           disabled={fixed}
-          active={fixed}
+          active={fixedVote || fixed}
+          pressed={fixedVote || fixed}
           hoverAccent
         >
           {fixed ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Wrench className="h-3.5 w-3.5" />}
-          {fixed ? "Fixed" : "Mark Fixed"}
+          {fixed ? "Fixed" : "Mark Fixed"}{" "}
+          <RollingNumber value={fixedVoteCount} />
         </ActionButton>
 
         <ActionButton onClick={() => router.push(`/post/${post.id}#comments`)}>
           <MessageCircle className="h-3.5 w-3.5" />
           Comment {post.comments}
         </ActionButton>
+
+        {post.isOwner ? (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              setDeleteError("");
+              setConfirmingDelete(true);
+            }}
+            aria-label={`Delete report: ${post.title}`}
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-red-900/10 bg-white px-3.5 text-xs font-semibold text-[#DC2626] transition-colors hover:border-red-900/20 hover:bg-red-50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-red-900/10"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Delete
+          </button>
+        ) : null}
       </div>
 
       <AnimatePresence>
@@ -590,6 +1006,108 @@ export function PostCard({ post, expanded = false }: { post: CivicPost; expanded
           </motion.p>
         ) : null}
       </AnimatePresence>
+
+      {confirmingDelete && typeof document !== "undefined"
+        ? createPortal(
+            <motion.div
+              key="delete-report-modal"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              className="fixed inset-0 z-50 flex items-end justify-center bg-[#0C0C0D]/55 px-4 pb-4 backdrop-blur-sm sm:items-center sm:pb-0"
+              onClick={(event) => {
+                event.stopPropagation();
+                if (event.target === event.currentTarget && !deleting) {
+                  setConfirmingDelete(false);
+                }
+              }}
+            >
+              <motion.div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={`delete-report-title-${post.id}`}
+                aria-describedby={`delete-report-description-${post.id}`}
+                initial={{ y: 32, scale: 0.97, opacity: 0 }}
+                animate={{ y: 0, scale: 1, opacity: 1 }}
+                transition={{ type: "spring", stiffness: 300, damping: 26 }}
+                onClick={(event) => event.stopPropagation()}
+                className="w-full max-w-md rounded-[2rem] border border-black/[0.07] bg-[#F4F3F0] p-6 text-left shadow-2xl shadow-black/20"
+                style={DISPLAY}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-red-50 text-[#DC2626]">
+                    <Trash2 className="h-5 w-5" />
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!deleting) setConfirmingDelete(false);
+                    }}
+                    aria-label="Close delete confirmation"
+                    disabled={deleting}
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/80 text-zinc-500 transition-colors hover:bg-white hover:text-[#0C0C0D] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-black/10 disabled:opacity-50"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <h2
+                  id={`delete-report-title-${post.id}`}
+                  className="mt-4 text-2xl font-semibold leading-tight tracking-[-0.03em] text-[#0C0C0D]"
+                >
+                  Delete this report?
+                </h2>
+                <p
+                  id={`delete-report-description-${post.id}`}
+                  className="mt-2 text-sm leading-6 text-zinc-600"
+                >
+                  This permanently removes{" "}
+                  <span className="font-semibold text-[#0C0C0D]">{post.title}</span>, including
+                  its photos, comments, votes and AI review. This action cannot be undone.
+                </p>
+
+                {deleteError ? (
+                  <p
+                    role="alert"
+                    className="mt-4 rounded-2xl border border-red-900/10 bg-red-50 px-3.5 py-2.5 text-xs font-medium leading-5 text-[#DC2626]"
+                  >
+                    {deleteError}
+                  </p>
+                ) : null}
+
+                <div className="mt-6 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                  <button
+                    type="button"
+                    autoFocus
+                    onClick={() => setConfirmingDelete(false)}
+                    disabled={deleting}
+                    className="inline-flex h-11 items-center justify-center rounded-full border border-black/[0.08] bg-white px-5 text-sm font-semibold text-zinc-700 transition-colors hover:border-black/20 hover:text-[#0C0C0D] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-black/10 disabled:opacity-60"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDelete()}
+                    disabled={deleting}
+                    className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-[#DC2626] px-5 text-sm font-semibold text-white transition-colors hover:bg-red-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-red-900/20 disabled:cursor-not-allowed disabled:opacity-70"
+                  >
+                    {deleting ? (
+                      <>
+                        <LoaderCircle className="h-4 w-4 animate-spin" />
+                        Deleting…
+                      </>
+                    ) : (
+                      <>
+                        <Trash2 className="h-4 w-4" />
+                        Delete report
+                      </>
+                    )}
+                  </button>
+                </div>
+              </motion.div>
+            </motion.div>,
+            document.body,
+          )
+        : null}
     </article>
   );
 }

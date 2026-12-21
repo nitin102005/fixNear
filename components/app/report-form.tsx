@@ -297,7 +297,7 @@ export function ReportForm() {
         </h2>
         <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-slate-600">
           “{submitted.title}” is now visible to neighbours for confirmation and queued for AI
-          severity review.
+          visual review. Its realness score and AI notes will update shortly.
         </p>
         <div className="mt-6 flex flex-col items-center justify-center gap-2 sm:flex-row">
           <button

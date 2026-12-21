@@ -163,6 +163,7 @@ export function DashboardClient({
   const [location, setLocation] = useState<StoredLocation | null>(null);
   const [geoError, setGeoError] = useState("");
   const [filter, setFilter] = useState<Filter>("Nearby");
+  const [hiddenPostIds, setHiddenPostIds] = useState<Set<string>>(() => new Set());
   const [showCityModal, setShowCityModal] = useState(false);
   const [locatingPrecise, setLocatingPrecise] = useState(false);
   const [preciseError, setPreciseError] = useState("");
@@ -319,15 +320,25 @@ export function DashboardClient({
 
   const enrichedPosts = useMemo(
     () =>
-      posts.map((post) => {
-        const km =
-          location && Number.isFinite(post.location.lat) && Number.isFinite(post.location.lng)
-            ? distanceKm(location.lat, location.lng, post.location.lat, post.location.lng)
-            : undefined;
-        return { ...post, location: { ...post.location, distanceKm: km } };
-      }),
-    [location, posts],
+      posts
+        .filter((post) => !hiddenPostIds.has(post.id))
+        .map((post) => {
+          const km =
+            location && Number.isFinite(post.location.lat) && Number.isFinite(post.location.lng)
+              ? distanceKm(location.lat, location.lng, post.location.lat, post.location.lng)
+              : undefined;
+          return { ...post, location: { ...post.location, distanceKm: km } };
+        }),
+    [location, posts, hiddenPostIds],
   );
+
+  const handlePostDeleted = useCallback((id: string) => {
+    setHiddenPostIds((previous) => {
+      const next = new Set(previous);
+      next.add(id);
+      return next;
+    });
+  }, []);
 
   const counts = useMemo(() => {
     const c = {} as Record<Filter, number>;
@@ -674,7 +685,7 @@ export function DashboardClient({
                     transition={{ duration: 0.9, ease: EASE, delay: Math.min(i, 4) * 0.06 }}
                     whileHover={reduceMotion ? undefined : { y: -4 }}
                   >
-                    <PostCard post={post} />
+                    <PostCard post={post} onDeleted={handlePostDeleted} />
                   </motion.div>
                 ))
               ) : (
@@ -692,15 +703,15 @@ export function DashboardClient({
                     <MapPin className="h-6 w-6" />
                   </motion.span>
                   <h2 className="fn-display mt-5 text-xl font-semibold tracking-[-0.03em]">
-                    {posts.length ? "No reports match these filters" : "No reports yet"}
+                    {enrichedPosts.length ? "No reports match these filters" : "No reports yet"}
                   </h2>
                   <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-zinc-600">
-                    {posts.length
+                    {enrichedPosts.length
                       ? "Try another category or check back soon. New civic issues appear as neighbours report them."
                       : "Be the first to report a civic issue in your neighbourhood."}
                   </p>
                   <div className="mt-6">
-                    {posts.length ? (
+                    {enrichedPosts.length ? (
                       <button
                         type="button"
                         onClick={() => setFilter("Nearby")}

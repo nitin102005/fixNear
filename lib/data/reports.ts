@@ -5,14 +5,17 @@ import {
   formatDateTime,
   formatRelativeTime,
   POST_CATEGORIES,
-  POST_STATUSES,
   type ActivityEvent,
   type ActivityType,
   type CivicPost,
   type PostCategory,
-  type PostStatus,
   type ReportComment,
 } from "@/lib/data/posts";
+import {
+  mapReportTrust,
+  REPORT_TRUST_COLUMNS,
+  type ReportTrustRow,
+} from "@/lib/data/report-trust";
 
 type ProfileRow = {
   id: string;
@@ -20,7 +23,7 @@ type ProfileRow = {
   username: string | null;
 };
 
-type ReportRow = {
+type ReportRow = ReportTrustRow & {
   id: string;
   author_id: string;
   title: string;
@@ -40,9 +43,6 @@ type ReportRow = {
   upvotes_count: number;
   confirmations_count: number;
   comments_count: number;
-  is_critical?: boolean | null;
-  criticality_score?: number | null;
-  escalated_at?: string | null;
   report_images?: { id?: string; url: string; position: number }[] | null;
 };
 
@@ -59,31 +59,44 @@ type ReportEventRow = {
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-const REPORT_COLUMNS = `id, author_id, title, description, category, status, urgent, verified,
+const REPORT_COLUMNS = `id, author_id, title, description, category, urgent,
   created_at, resolved_at, state, city, area, location_name, latitude, longitude,
-  upvotes_count, confirmations_count, comments_count,
-  is_critical, criticality_score, escalated_at,
+  comments_count,
+  ${REPORT_TRUST_COLUMNS},
   report_images ( url, position )`;
 
-// Older setups may not have run 002_system_upgrades.sql yet. Core report
-// browsing still works without the optional criticality columns.
+// Older setups may not have run 002_system_upgrades.sql or the AI realness
+// migration yet. Core report browsing still works without those columns.
 const LEGACY_REPORT_COLUMNS = `id, author_id, title, description, category, status, urgent, verified,
   created_at, resolved_at, state, city, area, location_name, latitude, longitude,
   upvotes_count, confirmations_count, comments_count,
   report_images ( url, position )`;
 
-export const SCHEMA_SETUP_MESSAGE =
-  "Civic reports are not set up yet. Run the Supabase migrations in order (20251219120000_profiles_and_rls.sql, 20251220120000_reports_and_civic_actions.sql, 20261220130000_report_notifications.sql, 002_system_upgrades.sql), then refresh.";
+const OPTIONAL_REPORT_COLUMNS = [
+  "is_critical",
+  "criticality_score",
+  "escalated_at",
+  "realness_score",
+  "ai_realness_score",
+  "ai_eval_status",
+  "ai_eval_reason",
+  "fixed_votes_count",
+  "fixed_at",
+];
 
-export function isMissingCriticalColumnError(error: {
+export const SCHEMA_SETUP_MESSAGE =
+  "Civic reports are not set up yet. Run the Supabase migrations in order (20251219120000_profiles_and_rls.sql, 20251220120000_reports_and_civic_actions.sql, 20261220130000_report_notifications.sql, 002_system_upgrades.sql, 20261221120000_ai_realness_and_fixed_votes.sql, 20261221130000_delete_own_reports.sql), then refresh.";
+
+export function isMissingReportFeatureColumnError(error: {
   code?: string;
   message?: string;
   details?: string | null;
 }) {
   const message = `${error.message ?? ""} ${error.details ?? ""}`;
-  const mentionsCriticalColumn =
-    /\b(is_critical|criticality_score|escalated_at)\b/.test(message);
-  if (!mentionsCriticalColumn) return false;
+  const mentionsOptionalColumn = OPTIONAL_REPORT_COLUMNS.some((column) =>
+    new RegExp(`\\b${column}\\b`).test(message),
+  );
+  if (!mentionsOptionalColumn) return false;
   return (
     error.code === "42703" ||
     error.code === "PGRST204" ||
@@ -91,6 +104,9 @@ export function isMissingCriticalColumnError(error: {
     /could not find the .* column/i.test(message)
   );
 }
+
+/** @deprecated Use isMissingReportFeatureColumnError. */
+export const isMissingCriticalColumnError = isMissingReportFeatureColumnError;
 
 export function isMissingSchemaError(error: {
   code?: string;
@@ -120,11 +136,6 @@ function normalizeCategory(value: string): PostCategory {
     : "Roads";
 }
 
-function normalizeStatus(value: string): PostStatus {
-  return (POST_STATUSES as readonly string[]).includes(value)
-    ? (value as PostStatus)
-    : "open";
-}
 
 function mapAuthor(
   profile: ProfileRow | undefined,
@@ -162,18 +173,24 @@ async function loadProfiles(
 function mapReport(
   row: ReportRow,
   profile: ProfileRow | undefined,
-  viewer: { id: string | null; upvoted: Set<string>; confirmed: Set<string> },
+  viewer: {
+    id: string | null;
+    upvoted: Set<string>;
+    confirmed: Set<string>;
+    fixed: Set<string>;
+  },
   now: number,
 ): CivicPost {
   const author = mapAuthor(profile, row.author_id);
+  const trust = mapReportTrust(row);
   return {
     id: row.id,
     title: row.title,
     description: row.description,
     category: normalizeCategory(row.category),
-    status: normalizeStatus(row.status),
+    status: trust.status,
     urgent: row.urgent,
-    verified: row.verified,
+    verified: trust.verified,
     author,
     createdAt: row.created_at,
     timeAgo: formatRelativeTime(row.created_at, now),
@@ -189,14 +206,22 @@ function mapReport(
       lat: row.latitude ?? 0,
       lng: row.longitude ?? 0,
     },
-    upvotes: row.upvotes_count ?? 0,
-    confirms: row.confirmations_count ?? 0,
+    upvotes: trust.upvotes,
+    confirms: trust.confirms,
     comments: row.comments_count ?? 0,
-    isCritical: Boolean(row.is_critical),
-    criticalityScore: row.criticality_score ?? 0,
-    escalatedAt: row.escalated_at ?? null,
+    isCritical: trust.isCritical,
+    criticalityScore: trust.criticalityScore,
+    escalatedAt: trust.escalatedAt,
+    realnessScore: trust.realnessScore,
+    aiRealnessScore: trust.aiRealnessScore,
+    aiEvalStatus: trust.aiEvalStatus,
+    aiEvalReason: trust.aiEvalReason,
+    fixedVotes: trust.fixedVotes,
+    isFixed: trust.isFixed,
+    isOwner: Boolean(viewer.id && viewer.id === row.author_id),
     viewerUpvoted: viewer.id ? viewer.upvoted.has(row.id) : false,
     viewerConfirmed: viewer.id ? viewer.confirmed.has(row.id) : false,
+    viewerFixed: viewer.id ? viewer.fixed.has(row.id) : false,
     resolvedAt: row.resolved_at,
   };
 }
@@ -214,7 +239,7 @@ export async function listReports(): Promise<{
     .order("created_at", { ascending: false })
     .order("position", { referencedTable: "report_images", ascending: true });
 
-  if (result.error && isMissingCriticalColumnError(result.error)) {
+  if (result.error && isMissingReportFeatureColumnError(result.error)) {
     result = (await supabase
       .from("reports")
       .select(LEGACY_REPORT_COLUMNS)
@@ -239,12 +264,17 @@ export async function listReports(): Promise<{
 
   const upvoted = new Set<string>();
   const confirmed = new Set<string>();
+  const fixed = new Set<string>();
 
   if (user) {
-    const [upvoteResult, confirmResult] = await Promise.all([
+    const [upvoteResult, confirmResult, fixedResult] = await Promise.all([
       supabase.from("report_upvotes").select("report_id").eq("user_id", user.id),
       supabase
         .from("report_confirmations")
+        .select("report_id")
+        .eq("user_id", user.id),
+      supabase
+        .from("report_fixed_votes")
         .select("report_id")
         .eq("user_id", user.id),
     ]);
@@ -255,10 +285,13 @@ export async function listReports(): Promise<{
     for (const row of (confirmResult.data ?? []) as { report_id: string }[]) {
       confirmed.add(row.report_id);
     }
+    for (const row of (fixedResult.data ?? []) as { report_id: string }[]) {
+      fixed.add(row.report_id);
+    }
   }
 
   const now = Date.now();
-  const viewer = { id: user?.id ?? null, upvoted, confirmed };
+  const viewer = { id: user?.id ?? null, upvoted, confirmed, fixed };
   return {
     posts: rows.map((row) =>
       mapReport(row, profiles.get(row.author_id), viewer, now),
@@ -286,7 +319,7 @@ export async function getReportDetail(id: string): Promise<{
     .eq("id", id)
     .maybeSingle();
 
-  if (detailResult.error && isMissingCriticalColumnError(detailResult.error)) {
+  if (detailResult.error && isMissingReportFeatureColumnError(detailResult.error)) {
     detailResult = (await supabase
       .from("reports")
       .select(LEGACY_REPORT_COLUMNS)
@@ -312,7 +345,7 @@ export async function getReportDetail(id: string): Promise<{
   const row = data as ReportRow;
   const now = Date.now();
 
-  const [commentsResult, eventsResult, upvoteResult, confirmResult] =
+  const [commentsResult, eventsResult, upvoteResult, confirmResult, fixedResult] =
     await Promise.all([
       supabase
         .from("report_comments")
@@ -340,12 +373,21 @@ export async function getReportDetail(id: string): Promise<{
             .eq("user_id", user.id)
             .maybeSingle()
         : Promise.resolve({ data: null }),
+      user
+        ? supabase
+            .from("report_fixed_votes")
+            .select("report_id")
+            .eq("report_id", id)
+            .eq("user_id", user.id)
+            .maybeSingle()
+        : Promise.resolve({ data: null }),
     ]);
 
   const viewer = {
     id: user?.id ?? null,
     upvoted: new Set(upvoteResult.data ? [id] : []),
     confirmed: new Set(confirmResult.data ? [id] : []),
+    fixed: new Set(fixedResult.data ? [id] : []),
   };
 
   const commentRows = (commentsResult.data ?? []) as {

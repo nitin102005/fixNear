@@ -30,8 +30,11 @@ Auth uses Supabase with server-side sessions (`proxy.ts` refreshes cookies; page
    - `supabase/migrations/20251220120000_reports_and_civic_actions.sql` (reports, images, upvotes, "seen it" confirmations, comments, activity events, RPCs, RLS, and the `report-images` storage bucket)
    - `supabase/migrations/20261220130000_report_notifications.sql` (upvote activity events and per-user notification read receipts)
    - `supabase/migrations/002_system_upgrades.sql` (critical escalation/AI score columns, AI evaluation queue, admin analytics RPC)
+   - `supabase/migrations/20261221120000_ai_realness_and_fixed_votes.sql` (AI realness evaluation fields, unique "Mark as Fixed" votes, server-side verified/fixed thresholds and RLS)
+   - `supabase/migrations/20261221130000_delete_own_reports.sql` (lets users delete their own reports)
 
    Re-run them after pulling changes to pick up trigger/policy updates.
+   AI review runs via `POST /api/workers/ai-eval` with `Authorization: Bearer <CRON_SECRET>` (and is also kicked off asynchronously when a report is created). It uses the server-only `GEMINI_API_KEY` and defaults to `gemini-3.5-flash-lite` (override with `GEMINI_MODEL` if needed).
 3. Add these Redirect URLs in Supabase Authentication → URL configuration (and the production equivalents):
    - `http://localhost:3000/auth/callback`
    - `http://localhost:3000/auth/confirm`

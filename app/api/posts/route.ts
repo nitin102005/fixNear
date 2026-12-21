@@ -1,5 +1,6 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { z } from "zod";
+import { processAiEvalQueue } from "@/lib/ai/eval-queue";
 import {
   distanceKm,
   POST_CATEGORIES,
@@ -8,10 +9,11 @@ import {
   type PostStatus,
 } from "@/lib/data/posts";
 import {
-  isMissingCriticalColumnError,
+  isMissingReportFeatureColumnError,
   isMissingSchemaError,
   SCHEMA_SETUP_MESSAGE,
 } from "@/lib/data/reports";
+import { REPORT_TRUST_COLUMNS } from "@/lib/data/report-trust";
 import { createClient } from "@/utils/server";
 
 const MIN_PHOTOS = 1;
@@ -77,16 +79,16 @@ export async function GET(request: Request) {
   };
 
   let result = await queryPosts(
-    `id, author_id, title, description, category, status, urgent, verified,
+    `id, author_id, title, description, category, urgent,
      created_at, resolved_at, state, city, area, location_name, latitude, longitude,
-     upvotes_count, confirmations_count, comments_count,
-     is_critical, criticality_score, escalated_at,
+     comments_count,
+     ${REPORT_TRUST_COLUMNS},
      report_images ( id, url, position )`,
   );
 
   if (
     result.error &&
-    isMissingCriticalColumnError(result.error) &&
+    isMissingReportFeatureColumnError(result.error) &&
     !isCriticalParam
   ) {
     result = (await queryPosts(
@@ -249,25 +251,38 @@ export async function POST(request: Request) {
     uploaded.push({ url: publicUrl.publicUrl, path });
   }
 
-  const { data: created, error: insertError } = await supabase
+  const reportInsert = {
+    author_id: user.id,
+    title: parsedInput.title,
+    description: parsedInput.description,
+    category: parsedInput.category,
+    urgent: parsedInput.urgent,
+    status: "open",
+    verified: false,
+    state: parsedInput.state,
+    city: parsedInput.city,
+    area: parsedInput.area,
+    location_name: parsedInput.locationName,
+    latitude: parsedInput.latitude,
+    longitude: parsedInput.longitude,
+    ai_eval_status: "pending",
+  };
+
+  let { data: created, error: insertError } = await supabase
     .from("reports")
-    .insert({
-      author_id: user.id,
-      title: parsedInput.title,
-      description: parsedInput.description,
-      category: parsedInput.category,
-      urgent: parsedInput.urgent,
-      status: "open",
-      verified: false,
-      state: parsedInput.state,
-      city: parsedInput.city,
-      area: parsedInput.area,
-      location_name: parsedInput.locationName,
-      latitude: parsedInput.latitude,
-      longitude: parsedInput.longitude,
-    })
+    .insert(reportInsert)
     .select("id, title")
     .single();
+
+  if (insertError && isMissingReportFeatureColumnError(insertError)) {
+    const { ai_eval_status: _pendingStatus, ...legacyInsert } = reportInsert;
+    void _pendingStatus;
+    ({ data: created, error: insertError } = await supabase
+      .from("reports")
+      .insert(legacyInsert)
+      .select("id, title")
+      .single());
+  }
 
   if (insertError || !created) {
     if (uploaded.length) {
@@ -298,10 +313,23 @@ export async function POST(request: Request) {
   }
 
   // Enqueue AI evaluation asynchronously — do not fail post creation if queue insert errors.
-  await supabase.from("ai_eval_queue").insert({
+  const { error: queueError } = await supabase.from("ai_eval_queue").insert({
     report_id: created.id,
     status: "pending",
   });
+
+  if (!queueError) {
+    after(async () => {
+      try {
+        await processAiEvalQueue({ limit: 1, reportIds: [created.id] });
+      } catch (error) {
+        console.error(
+          "[ai-eval] background evaluation could not start:",
+          error instanceof Error ? error.message : "Unknown error",
+        );
+      }
+    });
+  }
 
   return NextResponse.json(
     {

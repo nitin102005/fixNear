@@ -18,6 +18,15 @@ export type PostAuthor = {
   avatarUrl: string | null;
 };
 
+export const AI_EVAL_STATUSES = [
+  "none",
+  "pending",
+  "processing",
+  "done",
+  "failed",
+] as const;
+export type AiEvalStatus = (typeof AI_EVAL_STATUSES)[number];
+
 export type PostLocation = {
   name: string;
   area: string;
@@ -48,8 +57,16 @@ export type CivicPost = {
   isCritical: boolean;
   criticalityScore: number;
   escalatedAt: string | null;
+  realnessScore: number;
+  aiRealnessScore: number;
+  aiEvalStatus: AiEvalStatus;
+  aiEvalReason: string;
+  fixedVotes: number;
+  isFixed: boolean;
+  isOwner: boolean;
   viewerUpvoted: boolean;
   viewerConfirmed: boolean;
+  viewerFixed: boolean;
   resolvedAt: string | null;
 };
 

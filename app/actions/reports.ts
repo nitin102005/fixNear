@@ -1,10 +1,13 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { z } from "zod";
 import { requireAccount } from "@/lib/auth/session";
 import { createClient } from "@/utils/server";
+import { processAiEvalQueue } from "@/lib/ai/eval-queue";
 import {
+  isMissingReportFeatureColumnError,
   isMissingSchemaError,
   isUuid,
   SCHEMA_SETUP_MESSAGE,
@@ -201,25 +204,38 @@ export async function createReportAction(
     uploaded.push({ url: publicUrl.publicUrl, path });
   }
 
-  const { data: created, error: insertError } = await supabase
+  const reportInsert = {
+    author_id: account.id,
+    title: parsed.data.title,
+    description: parsed.data.description,
+    category: parsed.data.category,
+    urgent: parsed.data.urgent,
+    status: "open",
+    verified: false,
+    state: parsed.data.state,
+    city: parsed.data.city,
+    area: parsed.data.area,
+    location_name: parsed.data.locationName,
+    latitude: parsed.data.latitude,
+    longitude: parsed.data.longitude,
+    ai_eval_status: "pending",
+  };
+
+  let { data: created, error: insertError } = await supabase
     .from("reports")
-    .insert({
-      author_id: account.id,
-      title: parsed.data.title,
-      description: parsed.data.description,
-      category: parsed.data.category,
-      urgent: parsed.data.urgent,
-      status: "open",
-      verified: false,
-      state: parsed.data.state,
-      city: parsed.data.city,
-      area: parsed.data.area,
-      location_name: parsed.data.locationName,
-      latitude: parsed.data.latitude,
-      longitude: parsed.data.longitude,
-    })
+    .insert(reportInsert)
     .select("id")
     .single();
+
+  if (insertError && isMissingReportFeatureColumnError(insertError)) {
+    const { ai_eval_status: _pendingStatus, ...legacyInsert } = reportInsert;
+    void _pendingStatus;
+    ({ data: created, error: insertError } = await supabase
+      .from("reports")
+      .insert(legacyInsert)
+      .select("id")
+      .single());
+  }
 
   if (insertError || !created) {
     if (uploaded.length) {
@@ -258,10 +274,23 @@ export async function createReportAction(
   }
 
   // Enqueue AI evaluation asynchronously without blocking report creation.
-  await supabase.from("ai_eval_queue").insert({
+  const { error: queueError } = await supabase.from("ai_eval_queue").insert({
     report_id: created.id,
     status: "pending",
   });
+
+  if (!queueError) {
+    after(async () => {
+      try {
+        await processAiEvalQueue({ limit: 1, reportIds: [created.id] });
+      } catch (error) {
+        console.error(
+          "[ai-eval] background evaluation could not start:",
+          error instanceof Error ? error.message : "Unknown error",
+        );
+      }
+    });
+  }
 
   revalidateReportViews(created.id);
   return { ok: true, reportId: created.id, title: parsed.data.title };
@@ -336,7 +365,7 @@ export async function markResolvedAction(reportId: string): Promise<ActionState>
   if (!isUuid(reportId)) return { ok: false, message: "Report not found." };
 
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc("mark_report_resolved", {
+  const { data, error } = await supabase.rpc("toggle_report_fixed_vote", {
     p_report_id: reportId,
   });
 
@@ -348,11 +377,16 @@ export async function markResolvedAction(reportId: string): Promise<ActionState>
   }
 
   const row = (Array.isArray(data) ? data[0] : data) as
-    | { status: string; resolved_at: string }
+    | { active: boolean; fixed_votes_count: number; fixed: boolean; status: string }
     | undefined;
 
   revalidateReportViews(reportId);
-  return { ok: true, status: row?.status ?? "resolved" };
+  return {
+    ok: true,
+    active: row?.active,
+    count: row?.fixed_votes_count,
+    status: row?.status ?? "open",
+  };
 }
 
 export async function addCommentAction(
