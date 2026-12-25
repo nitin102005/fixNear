@@ -359,8 +359,27 @@ export function ReportForm() {
   const [flash, setFlash] = useState(false);
 
   const formRef = useRef<HTMLFormElement>(null);
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const nativeCameraInputRef = useRef<HTMLInputElement>(null);
+
+  const attachStreamToVideo = useCallback((video: HTMLVideoElement | null) => {
+    videoRef.current = video;
+    const stream = streamRef.current;
+    if (!video || !stream) return;
+
+    // Ensure iOS Safari plays inline without forcing fullscreen.
+    video.setAttribute("playsinline", "true");
+    video.setAttribute("webkit-playsinline", "true");
+    video.muted = true;
+
+    if (video.srcObject !== stream) {
+      video.srcObject = stream;
+    }
+    void video.play().catch(() => {
+      // Some mobile webviews wait for metadata before allowing play().
+    });
+  }, []);
 
   const stopCamera = useCallback(() => {
     if (streamRef.current) {
@@ -498,12 +517,9 @@ export function ReportForm() {
 
   useEffect(() => {
     if (cameraOpen && videoRef.current && streamRef.current) {
-      videoRef.current.srcObject = streamRef.current;
-      void videoRef.current.play().catch(() => {
-        // Autoplay may be blocked in rare browsers until user interaction.
-      });
+      attachStreamToVideo(videoRef.current);
     }
-  }, [cameraOpen]);
+  }, [cameraOpen, attachStreamToVideo]);
 
   function refreshLocation() {
     setGpsAttempt((attempt) => attempt + 1);
@@ -520,38 +536,145 @@ export function ReportForm() {
     }
   }
 
+  const compressAndAddPhoto = useCallback(
+    async (rawFile: File) => {
+      const compressedBlob = await imageCompression(rawFile, COMPRESSION_OPTIONS);
+      const outputType = compressedBlob.type || "image/webp";
+      const ext =
+        outputType === "image/webp"
+          ? "webp"
+          : outputType === "image/png"
+            ? "png"
+            : "jpg";
+      const compressedFile = new File(
+        [compressedBlob],
+        `fixnear-${Date.now()}.${ext}`,
+        { type: outputType },
+      );
+
+      const url = URL.createObjectURL(compressedFile);
+      const sizeKb = Math.max(1, Math.round(compressedFile.size / 1024));
+
+      setPhotos((current) => {
+        const next = [...current, { file: compressedFile, url, sizeKb }].slice(0, MAX_PHOTOS);
+        if (next.length >= MAX_PHOTOS) {
+          stopCamera();
+        }
+        return next;
+      });
+    },
+    [stopCamera],
+  );
+
+  function openNativeCamera() {
+    if (photos.length >= MAX_PHOTOS || compressing) return;
+    setPhotoError("");
+    nativeCameraInputRef.current?.click();
+  }
+
+  async function handleNativeCameraFile(file: File | undefined) {
+    if (!file || photos.length >= MAX_PHOTOS || compressing) return;
+    if (!file.type.startsWith("image/")) {
+      setPhotoError("Please capture a valid image using your camera.");
+      return;
+    }
+
+    setPhotoError("");
+    setCompressing(true);
+    try {
+      await compressAndAddPhoto(file);
+    } catch {
+      setPhotoError("Could not process the captured photo. Please try again.");
+    } finally {
+      setCompressing(false);
+    }
+  }
+
+  function cameraErrorMessage(error: unknown) {
+    const name = error instanceof Error ? error.name : "";
+    if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+      return "Camera permission was blocked. Allow camera access in browser settings, or tap 'Use phone camera app' below.";
+    }
+    if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+      return "No camera was found on this device. Tap 'Use phone camera app' below if available.";
+    }
+    if (name === "NotReadableError" || name === "TrackStartError") {
+      return "Your camera is busy in another app. Close it and retry, or tap 'Use phone camera app' below.";
+    }
+    if (name === "SecurityError") {
+      return "Live camera requires HTTPS on mobile. Tap 'Use phone camera app' below to capture a live photo.";
+    }
+    return "Could not open the live viewfinder on this browser. Tap 'Use phone camera app' below to capture a photo.";
+  }
+
   async function startCamera() {
     if (photos.length >= MAX_PHOTOS || cameraStarting || cameraOpen) return;
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setPhotoError("Live camera capture is not supported in this browser.");
+
+    const mediaDevices = typeof navigator !== "undefined" ? navigator.mediaDevices : undefined;
+    if (!mediaDevices?.getUserMedia || (typeof window !== "undefined" && !window.isSecureContext)) {
+      setPhotoError(
+        "Inline camera is unavailable on this browser or connection (HTTPS is required). Opening your device camera instead…",
+      );
+      openNativeCamera();
       return;
     }
 
     setPhotoError("");
     setCameraStarting(true);
 
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
+    const constraintAttempts: MediaStreamConstraints[] = [
+      {
         video: {
           facingMode: { ideal: "environment" },
           width: { ideal: 1280 },
           height: { ideal: 960 },
         },
         audio: false,
-      });
-      streamRef.current = stream;
-      setCameraOpen(true);
-    } catch {
-      setPhotoError("Camera permission denied or unavailable. Enable camera access to capture live proof.");
-    } finally {
-      setCameraStarting(false);
+      },
+      {
+        video: { facingMode: "environment" },
+        audio: false,
+      },
+      {
+        video: true,
+        audio: false,
+      },
+    ];
+
+    let stream: MediaStream | null = null;
+    let lastError: unknown = null;
+
+    for (const constraints of constraintAttempts) {
+      try {
+        stream = await mediaDevices.getUserMedia(constraints);
+        break;
+      } catch (err) {
+        lastError = err;
+        const name = err instanceof Error ? err.name : "";
+        if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
+          break;
+        }
+      }
     }
+
+    if (!stream) {
+      setPhotoError(cameraErrorMessage(lastError));
+      setCameraStarting(false);
+      return;
+    }
+
+    streamRef.current = stream;
+    setCameraOpen(true);
+    setCameraStarting(false);
   }
 
   async function captureFrame() {
     const video = videoRef.current;
-    if (!video || !video.videoWidth || !video.videoHeight || compressing) return;
-    if (photos.length >= MAX_PHOTOS) return;
+    if (compressing || photos.length >= MAX_PHOTOS) return;
+    if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+      setPhotoError("Camera is still starting up. Wait a moment and tap capture again.");
+      return;
+    }
 
     setPhotoError("");
     setCompressing(true);
@@ -581,23 +704,7 @@ export function ReportForm() {
         type: "image/jpeg",
       });
 
-      const compressedBlob = await imageCompression(rawFile, COMPRESSION_OPTIONS);
-      const compressedFile = new File(
-        [compressedBlob],
-        `fixnear-${Date.now()}.webp`,
-        { type: "image/webp" },
-      );
-
-      const url = URL.createObjectURL(compressedFile);
-      const sizeKb = Math.max(1, Math.round(compressedFile.size / 1024));
-
-      setPhotos((current) => {
-        const next = [...current, { file: compressedFile, url, sizeKb }].slice(0, MAX_PHOTOS);
-        if (next.length >= MAX_PHOTOS) {
-          stopCamera();
-        }
-        return next;
-      });
+      await compressAndAddPhoto(rawFile);
     } catch {
       setPhotoError("Could not capture and compress the photo. Please try again.");
     } finally {
@@ -1112,46 +1219,78 @@ export function ReportForm() {
             </span>
           </div>
 
-          <AnimatePresence initial={false} mode="wait">
+          {/* Camera-only native fallback input (no gallery selection on mobile via capture="environment") */}
+          <input
+            ref={nativeCameraInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="sr-only"
+            tabIndex={-1}
+            aria-hidden="true"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              void handleNativeCameraFile(file);
+              event.target.value = "";
+            }}
+          />
+
+          <AnimatePresence initial={false}>
             {!cameraOpen && photos.length < MAX_PHOTOS ? (
-              <motion.button
+              <motion.div
                 key="open-camera"
-                type="button"
-                onClick={() => void startCamera()}
-                disabled={cameraStarting}
                 initial={{ opacity: 0, scale: 0.98 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.98 }}
-                whileHover={{ y: -2 }}
-                whileTap={{ scale: 0.985 }}
-                className="group relative flex flex-col items-center justify-center gap-3 overflow-hidden rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50/70 px-4 py-9 text-center transition-colors hover:border-emerald-400 hover:bg-emerald-50/50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/20 disabled:opacity-60"
+                className="flex flex-col gap-2"
               >
-                <span className="relative inline-flex h-14 w-14 items-center justify-center">
-                  <motion.span
-                    aria-hidden
-                    animate={{ scale: [1, 1.5], opacity: [0.35, 0] }}
-                    transition={{ duration: 2, repeat: Infinity, ease: "easeOut" }}
-                    className="absolute inset-0 rounded-full bg-[#059669]"
-                  />
-                  <span className="relative inline-flex h-14 w-14 items-center justify-center rounded-full bg-[#059669] text-white shadow-lg shadow-emerald-600/30 transition-transform group-hover:scale-105">
-                    {cameraStarting ? (
-                      <LoaderCircle className="h-6 w-6 animate-spin" />
-                    ) : (
-                      <Camera className="h-6 w-6" />
-                    )}
+                <motion.button
+                  type="button"
+                  onClick={() => void startCamera()}
+                  disabled={cameraStarting || compressing}
+                  whileHover={{ y: -2 }}
+                  whileTap={{ scale: 0.985 }}
+                  className="group relative flex flex-col items-center justify-center gap-3 overflow-hidden rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50/70 px-4 py-9 text-center transition-colors hover:border-emerald-400 hover:bg-emerald-50/50 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-emerald-500/20 disabled:opacity-60"
+                >
+                  <span className="relative inline-flex h-14 w-14 items-center justify-center">
+                    <motion.span
+                      aria-hidden
+                      animate={{ scale: [1, 1.5], opacity: [0.35, 0] }}
+                      transition={{ duration: 2, repeat: Infinity, ease: "easeOut" }}
+                      className="absolute inset-0 rounded-full bg-[#059669]"
+                    />
+                    <span className="relative inline-flex h-14 w-14 items-center justify-center rounded-full bg-[#059669] text-white shadow-lg shadow-emerald-600/30 transition-transform group-hover:scale-105">
+                      {cameraStarting || compressing ? (
+                        <LoaderCircle className="h-6 w-6 animate-spin" />
+                      ) : (
+                        <Camera className="h-6 w-6" />
+                      )}
+                    </span>
                   </span>
-                </span>
-                <span className="text-sm font-semibold text-slate-800">
-                  {cameraStarting
-                    ? "Opening camera…"
-                    : photos.length === 0
-                      ? "Open live camera"
-                      : "Capture optional 2nd photo"}
-                </span>
-                <span className="text-xs text-slate-500">
-                  {photos.length === 0 ? "Gallery uploads are disabled" : "Add another angle if it helps"}
-                </span>
-              </motion.button>
+                  <span className="text-sm font-semibold text-slate-800">
+                    {cameraStarting
+                      ? "Opening camera…"
+                      : compressing
+                        ? "Compressing photo…"
+                        : photos.length === 0
+                          ? "Open live camera"
+                          : "Capture optional 2nd photo"}
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    {photos.length === 0 ? "Gallery uploads are disabled" : "Add another angle if it helps"}
+                  </span>
+                </motion.button>
+
+                <button
+                  type="button"
+                  onClick={openNativeCamera}
+                  disabled={compressing}
+                  className="inline-flex h-10 items-center justify-center gap-1.5 self-center rounded-full border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition-colors hover:border-emerald-300 hover:text-[#059669] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 disabled:opacity-60"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  Use phone camera app
+                </button>
+              </motion.div>
             ) : null}
 
             {cameraOpen ? (
@@ -1165,10 +1304,13 @@ export function ReportForm() {
               >
                 <div className="relative">
                   <video
-                    ref={videoRef}
+                    ref={attachStreamToVideo}
                     autoPlay
                     playsInline
                     muted
+                    onLoadedMetadata={(event) => {
+                      void event.currentTarget.play().catch(() => {});
+                    }}
                     className="aspect-[4/3] w-full object-cover"
                   />
 
